@@ -8,6 +8,7 @@ import helmet from 'helmet';
 import passport, { configurePassport } from './config/passport';
 import { apiLimiter } from './middleware/rateLimit';
 import { initWebSocketServer } from './websocket/server';
+import { ensureLogPartitions } from './config/partitions';
 
 import accessRoutes from './routes/access';
 import authRoutes from './routes/auth';
@@ -66,6 +67,7 @@ app.use((req: Request, res: Response) => {
 
 server.listen(PORT, () => {
   console.log(`[SERVER] OpenIoTCore API (Bun + TS + WebSockets) escuchando en el puerto ${PORT}`);
+  ensureLogPartitions();
 });
 
 export default app;

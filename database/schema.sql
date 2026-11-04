@@ -68,12 +68,23 @@ CREATE TABLE logs_acceso (
   PRIMARY KEY (id, timestamp)
 ) PARTITION BY RANGE (timestamp);
 
--- Particiones
-CREATE TABLE logs_acceso_2026_m09 PARTITION OF logs_acceso
+-- Particiones mensuales y partición DEFAULT de resguardo
+CREATE TABLE IF NOT EXISTS logs_acceso_2026_m09 PARTITION OF logs_acceso
   FOR VALUES FROM ('2026-09-01 00:00:00+00') TO ('2026-10-01 00:00:00+00');
 
-CREATE TABLE logs_acceso_2026_m10 PARTITION OF logs_acceso
+CREATE TABLE IF NOT EXISTS logs_acceso_2026_m10 PARTITION OF logs_acceso
   FOR VALUES FROM ('2026-10-01 00:00:00+00') TO ('2026-11-01 00:00:00+00');
+
+CREATE TABLE IF NOT EXISTS logs_acceso_2026_m11 PARTITION OF logs_acceso
+  FOR VALUES FROM ('2026-11-01 00:00:00+00') TO ('2026-12-01 00:00:00+00');
+
+CREATE TABLE IF NOT EXISTS logs_acceso_2026_m12 PARTITION OF logs_acceso
+  FOR VALUES FROM ('2026-12-01 00:00:00+00') TO ('2027-01-01 00:00:00+00');
+
+CREATE TABLE IF NOT EXISTS logs_acceso_2027_m01 PARTITION OF logs_acceso
+  FOR VALUES FROM ('2027-01-01 00:00:00+00') TO ('2027-02-01 00:00:00+00');
+
+CREATE TABLE IF NOT EXISTS logs_acceso_default PARTITION OF logs_acceso DEFAULT;
 
 -- 6. TABLA: sesiones_audit_admin
 CREATE TABLE sesiones_audit_admin (

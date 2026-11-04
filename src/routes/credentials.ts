@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import pool from '../config/db';
 import { requireAuth } from '../middleware/auth';
 import { registrarAuditoria } from '../utils/audit';
-import { broadcastToWeb } from '../websocket/server';
+import { broadcastToWeb, notifyDeviceSync, broadcastToAllDevices } from '../websocket/server';
 
 const router = Router();
 
@@ -61,6 +61,22 @@ router.post('/', async (req: Request, res: Response) => {
     }
 
     broadcastToWeb('sync_credentials', { accion: 'VINCULAR_CREDENCIAL', uid_hex: uid_hex.toUpperCase() });
+
+    // Notificar a todos los dispositivos autorizados para este usuario
+    try {
+      const devRes = await pool.query(
+        `SELECT DISTINCT dispositivo_id FROM permisos WHERE usuario_id = $1 AND activo = TRUE`,
+        [usuario_id]
+      );
+      devRes.rows.forEach((r) => {
+        notifyDeviceSync(r.dispositivo_id, {
+          action: 'CARD_LINKED',
+          uid_hex: uid_hex.toUpperCase(),
+          usuario_id
+        });
+      });
+    } catch (e) {}
+
     res.status(201).json(result.rows[0]);
   } catch (err: any) {
     if (err.code === '23505') {
@@ -94,6 +110,13 @@ router.patch('/:id/revoke', async (req: Request, res: Response) => {
     }
 
     broadcastToWeb('sync_credentials', { accion: 'REVOCAR_CREDENCIAL', credencial_id: req.params.id });
+
+    // Notificación en tiempo real por WebSocket a todos los dispositivos para invalidar en NVS
+    broadcastToAllDevices('CARD_REVOKED', {
+      uid_hex: result.rows[0].uid_hex,
+      credencial_id: req.params.id
+    });
+
     res.json({ ok: true, mensaje: 'Credencial revocada' });
   } catch (err) {
     res.status(500).json({ error: 'Error al revocar credencial' });
@@ -146,7 +169,8 @@ router.delete('/:id', async (req: Request, res: Response) => {
       });
     }
 
-    broadcastToWeb('sync_credentials', { accion: 'ELIMINAR_CREDENCIAL' });
+    broadcastToWeb('sync_credentials', { accion: 'ELIMINAR_CREDENCIAL', uid_hex: result.rows[0].uid_hex });
+    broadcastToAllDevices('CARD_REVOKED', { uid_hex: result.rows[0].uid_hex });
     res.json({ ok: true, mensaje: 'Credencial eliminada' });
   } catch (err) {
     res.status(500).json({ error: 'Error al eliminar credencial' });

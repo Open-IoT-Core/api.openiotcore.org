@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import pool from '../config/db';
 import { requireAuth } from '../middleware/auth';
 import { registrarAuditoria } from '../utils/audit';
-import { broadcastToWeb } from '../websocket/server';
+import { broadcastToWeb, notifyDeviceSync } from '../websocket/server';
 
 const router = Router();
 
@@ -63,6 +63,14 @@ router.post('/', async (req: Request, res: Response) => {
     }
 
     broadcastToWeb('sync_credentials', { accion: 'CREAR_PERMISO', permiso_id: result.rows[0].id });
+    
+    // Notificación en tiempo real al dispositivo IoT para actualizar memoria NVS
+    notifyDeviceSync(dispositivo_id, {
+      action: 'ADD_PERMISSION',
+      permiso: result.rows[0],
+      dispositivo_id
+    });
+
     res.status(201).json(result.rows[0]);
   } catch (err) {
     console.error('[PERMISSIONS] Error al crear:', err);
@@ -100,6 +108,14 @@ router.put('/:id', async (req: Request, res: Response) => {
     }
 
     broadcastToWeb('sync_credentials', { accion: 'EDITAR_PERMISO', permiso_id: req.params.id });
+    
+    // Notificación en tiempo real al dispositivo IoT
+    notifyDeviceSync(result.rows[0].dispositivo_id, {
+      action: 'UPDATE_PERMISSION',
+      permiso: result.rows[0],
+      dispositivo_id: result.rows[0].dispositivo_id
+    });
+
     res.json(result.rows[0]);
   } catch (err) {
     res.status(500).json({ error: 'Error al editar el permiso' });
@@ -110,7 +126,7 @@ router.put('/:id', async (req: Request, res: Response) => {
 router.patch('/:id/pause', async (req: Request, res: Response) => {
   try {
     const result = await pool.query(
-      `UPDATE permisos SET activo = FALSE WHERE id = $1 RETURNING id`,
+      `UPDATE permisos SET activo = FALSE WHERE id = $1 RETURNING id, dispositivo_id, usuario_id`,
       [req.params.id]
     );
     if (result.rows.length === 0) {
@@ -128,6 +144,14 @@ router.patch('/:id/pause', async (req: Request, res: Response) => {
     }
 
     broadcastToWeb('sync_credentials', { accion: 'PAUSAR_PERMISO', permiso_id: req.params.id });
+
+    // Notificación en tiempo real al dispositivo IoT para pausar regla en caché NVS
+    notifyDeviceSync(result.rows[0].dispositivo_id, {
+      action: 'PAUSE_PERMISSION',
+      permiso_id: req.params.id,
+      usuario_id: result.rows[0].usuario_id
+    });
+
     res.json({ ok: true, mensaje: 'Permiso pausado' });
   } catch (err) {
     res.status(500).json({ error: 'Error al pausar el permiso' });
@@ -137,7 +161,7 @@ router.patch('/:id/pause', async (req: Request, res: Response) => {
 // DELETE /api/v1/permissions/:id
 router.delete('/:id', async (req: Request, res: Response) => {
   try {
-    const result = await pool.query(`DELETE FROM permisos WHERE id = $1 RETURNING id`, [req.params.id]);
+    const result = await pool.query(`DELETE FROM permisos WHERE id = $1 RETURNING id, dispositivo_id, usuario_id`, [req.params.id]);
     if (result.rows.length === 0) {
       res.status(404).json({ error: 'Permiso no encontrado' });
       return;
@@ -153,6 +177,14 @@ router.delete('/:id', async (req: Request, res: Response) => {
     }
 
     broadcastToWeb('sync_credentials', { accion: 'ELIMINAR_PERMISO', permiso_id: req.params.id });
+
+    // Notificación en tiempo real al dispositivo IoT para eliminar regla de NVS
+    notifyDeviceSync(result.rows[0].dispositivo_id, {
+      action: 'DELETE_PERMISSION',
+      permiso_id: req.params.id,
+      usuario_id: result.rows[0].usuario_id
+    });
+
     res.json({ ok: true, mensaje: 'Permiso eliminado' });
   } catch (err) {
     res.status(500).json({ error: 'Error al eliminar el permiso' });

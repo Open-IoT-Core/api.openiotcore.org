@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express';
+import crypto from 'crypto';
 import pool from '../config/db';
 import { broadcastToWeb } from '../websocket/server';
 
@@ -222,7 +223,8 @@ router.post('/validate', async (req: Request, res: Response) => {
 
 /**
  * GET /api/v1/access/offline-sync
- * Query: ?device_id=ESP32-000000000000
+ * Endpoint de sincronización inicial y completa.
+ * Entrega todas las credenciales, reglas horarias y hash de integridad para almacenamiento seguro en NVS.
  */
 router.get('/offline-sync', async (req: Request, res: Response) => {
   const deviceId = req.query.device_id as string;
@@ -248,19 +250,77 @@ router.get('/offline-sync', async (req: Request, res: Response) => {
        JOIN credenciales c ON c.usuario_id = u.id AND c.estado = 'ACTIVA'
        WHERE p.dispositivo_id = $1
          AND p.activo = TRUE
-         AND p.fecha_limite >= CURRENT_TIMESTAMP`,
+         AND p.fecha_limite >= CURRENT_TIMESTAMP
+       ORDER BY c.uid_hex`,
       [deviceId]
     );
 
+    const rows = result.rows;
+    const syncVersion = Date.now();
+    const hashSha256 = crypto.createHash('sha256').update(JSON.stringify(rows)).digest('hex');
+
     res.json({
       dispositivo_id: deviceId,
-      sincronizado_en: new Date(),
-      total_credenciales: result.rows.length,
-      credenciales_autorizadas: result.rows,
+      sincronizado_en: new Date().toISOString(),
+      sync_version: syncVersion,
+      hash_sha256: hashSha256,
+      total_credenciales: rows.length,
+      credenciales_autorizadas: rows,
     });
   } catch (err) {
     console.error('[ACCESS] Error en sincronización offline:', err);
     res.status(500).json({ error: 'Error al generar paquete de sincronización offline' });
+  }
+});
+
+/**
+ * POST /api/v1/access/batch-logs
+ * Recibe lotes de eventos que ocurrieron offline mientras el dispositivo no tenía enlace de red.
+ */
+router.post('/batch-logs', async (req: Request, res: Response) => {
+  const { device_id, events } = req.body;
+
+  if (!device_id || !Array.isArray(events) || events.length === 0) {
+    res.status(400).json({ error: 'device_id y array de events son obligatorios' });
+    return;
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    let insertados = 0;
+
+    for (const ev of events) {
+      const uidHex = ev.uid_hex || ev.uid || 'UNKNOWN';
+      const evento = ev.evento || (ev.permitido ? 'OFFLINE_PERMITIDO' : 'OFFLINE_DENEGADO');
+      const razon = ev.razon || 'Validado en caché local NVS';
+      const ts = ev.timestamp ? new Date(ev.timestamp) : new Date();
+
+      await client.query(
+        `INSERT INTO logs_acceso (dispositivo_id, uid_leido, evento, razon, timestamp)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [device_id, uidHex, evento, razon, ts]
+      );
+      insertados++;
+
+      broadcastToWeb('access_event', {
+        device_id,
+        uid_hex: uidHex,
+        evento,
+        razon,
+        timestamp: ts,
+        origen: 'OFFLINE_HTTP_BATCH'
+      });
+    }
+
+    await client.query('COMMIT');
+    res.json({ ok: true, mensaje: 'Lote offline procesado', procesados: insertados });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('[ACCESS] Error al procesar batch logs:', err);
+    res.status(500).json({ error: 'Error interno al registrar lote offline' });
+  } finally {
+    client.release();
   }
 });
 

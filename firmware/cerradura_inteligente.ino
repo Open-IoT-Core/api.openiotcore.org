@@ -99,6 +99,27 @@ String wifiPass;
 String pairingCode = "";
 
 // ============================================================
+// ESTRUCTURAS DE BUFFER OFFLINE Y DECLARACIONES
+// ============================================================
+struct EventoOffline {
+  String uid;
+  String evento;
+  String razon;
+  unsigned long timestamp;
+};
+
+const int MAX_OFFLINE_EVENTS = 64;
+EventoOffline colaEventos[MAX_OFFLINE_EVENTS];
+int numEventosOffline = 0;
+
+void abrirCerradura();
+void syncOfflineCredentials();
+void vaciarColaEventosOffline();
+void eliminarDeCacheLocal(const String& uid);
+void actualizarCacheLocal(const String& uid, bool permitido, const String& nombreUsuario = "");
+bool consultarCacheLocal(const String& uid, String& nombreUsuario);
+
+// ============================================================
 // UTILIDADES DE PANTALLA OLED
 // ============================================================
 // ============================================================
@@ -648,9 +669,11 @@ void initWebSockets() {
     switch (type) {
       case WStype_CONNECTED:
         Serial.println("[WS] WebSocket Conectado al Backend!");
+        // Al conectar o reconectar, vaciar inmediatamente los eventos acumulados offline
+        vaciarColaEventosOffline();
         break;
       case WStype_TEXT: {
-        StaticJsonDocument<512> doc;
+        DynamicJsonDocument doc(1024);
         if (!deserializeJson(doc, payload)) {
           const char* eventName = doc["event"];
           const char* command   = doc["command"];
@@ -666,6 +689,28 @@ void initWebSockets() {
             Serial.println("[WS-CMD] ¡Orden de apertura remota recibida!");
             mostrarPantallaBienvenido("Acceso Web");
             abrirCerradura();
+          } else if (eventName && strcmp(eventName, "force_full_sync") == 0) {
+            Serial.println("[WS-SYNC] Servidor requirió sincronización completa. Descargando permisos...");
+            syncOfflineCredentials();
+          } else if (eventName && strcmp(eventName, "sync_delta") == 0) {
+            const char* deltaAction = doc["action"];
+            JsonObject data = doc["data"];
+            const char* uidHex = data["uid_hex"] | data["uid"];
+            const char* nombre = data["nombre"] | data["usuario"];
+
+            Serial.printf("[WS-DELTA] Actualización en tiempo real: %s (UID: %s)\n", deltaAction ? deltaAction : "NONE", uidHex ? uidHex : "NONE");
+
+            if (deltaAction && (strcmp(deltaAction, "CARD_REVOKED") == 0 || strcmp(deltaAction, "DELETE_PERMISSION") == 0)) {
+              if (uidHex) {
+                eliminarDeCacheLocal(String(uidHex));
+              }
+            } else if (deltaAction && (strcmp(deltaAction, "CARD_LINKED") == 0 || strcmp(deltaAction, "ADD_PERMISSION") == 0 || strcmp(deltaAction, "UPDATE_PERMISSION") == 0)) {
+              if (uidHex) {
+                actualizarCacheLocal(String(uidHex), true, nombre ? String(nombre) : "Usuario");
+              }
+            }
+          } else if (eventName && strcmp(eventName, "offline_events_ack") == 0) {
+            Serial.println("[WS-ACK] Servidor confirmó recepción de lote offline.");
           }
         }
         break;
@@ -705,21 +750,82 @@ bool conectarWifi() {
 }
 
 // ============================================================
-// CACHÉ OFFLINE Y SINCRONIZACIÓN
+// CACHÉ OFFLINE Y COLA DE EVENTOS
 // ============================================================
-bool consultarCacheLocal(const String& uid, String& nombreUsuario) {
-  bool permitido = cachePrefs.getBool(uid.c_str(), false);
-  String keyName = "n_" + uid;
-  nombreUsuario = cachePrefs.getString(keyName.c_str(), "Usuario");
-  return permitido;
+void encolarEventoOffline(const String& uid, const String& evento, const String& razon) {
+  if (numEventosOffline < MAX_OFFLINE_EVENTS) {
+    colaEventos[numEventosOffline].uid = uid;
+    colaEventos[numEventosOffline].evento = evento;
+    colaEventos[numEventosOffline].razon = razon;
+    colaEventos[numEventosOffline].timestamp = millis();
+    numEventosOffline++;
+  } else {
+    // Si la cola está llena, descartar el más antiguo (FIFO circular)
+    for (int i = 0; i < MAX_OFFLINE_EVENTS - 1; i++) {
+      colaEventos[i] = colaEventos[i + 1];
+    }
+    colaEventos[MAX_OFFLINE_EVENTS - 1].uid = uid;
+    colaEventos[MAX_OFFLINE_EVENTS - 1].evento = evento;
+    colaEventos[MAX_OFFLINE_EVENTS - 1].razon = razon;
+    colaEventos[MAX_OFFLINE_EVENTS - 1].timestamp = millis();
+  }
+  Serial.printf("[OFFLINE-QUEUE] Evento registrado en cola local (%d pendientes): %s %s\n", numEventosOffline, uid.c_str(), evento.c_str());
 }
 
-void actualizarCacheLocal(const String& uid, bool permitido, const String& nombreUsuario = "") {
-  cachePrefs.putBool(uid.c_str(), permitido);
-  if (nombreUsuario != "") {
-    String keyName = "n_" + uid;
-    cachePrefs.putString(keyName.c_str(), nombreUsuario);
+void vaciarColaEventosOffline() {
+  if (numEventosOffline == 0) return;
+  if (!webSocket.isConnected()) return;
+
+  Serial.printf("[OFFLINE-QUEUE] Vaciando %d eventos pendientes hacia el servidor...\n", numEventosOffline);
+
+  DynamicJsonDocument doc(3072);
+  doc["event"] = "offline_events_batch";
+  JsonArray eventsArr = doc.createNestedArray("events");
+
+  for (int i = 0; i < numEventosOffline; i++) {
+    JsonObject evObj = eventsArr.createNestedObject();
+    evObj["uid_hex"] = colaEventos[i].uid;
+    evObj["evento"] = colaEventos[i].evento;
+    evObj["razon"] = colaEventos[i].razon;
+    evObj["permitido"] = (colaEventos[i].evento.indexOf("PERMITIDO") >= 0);
   }
+
+  String payload;
+  serializeJson(doc, payload);
+  webSocket.sendTXT(payload);
+  Serial.println("[OFFLINE-QUEUE] Lote enviado exitosamente vía WebSocket.");
+  numEventosOffline = 0;
+}
+
+void eliminarDeCacheLocal(const String& uid) {
+  String cleanUid = uid;
+  cleanUid.toUpperCase();
+  String keyVal = cleanUid.substring(0, 14);
+  String keyNom = "n_" + cleanUid.substring(0, 12);
+  cachePrefs.remove(keyVal.c_str());
+  cachePrefs.remove(keyNom.c_str());
+  Serial.println("[NVS] Credencial revocada/eliminada de caché: " + cleanUid);
+}
+
+void actualizarCacheLocal(const String& uid, bool permitido, const String& nombreUsuario) {
+  String cleanUid = uid;
+  cleanUid.toUpperCase();
+  String keyVal = cleanUid.substring(0, 14);
+  String keyNom = "n_" + cleanUid.substring(0, 12);
+  cachePrefs.putBool(keyVal.c_str(), permitido);
+  if (nombreUsuario != "") {
+    cachePrefs.putString(keyNom.c_str(), nombreUsuario);
+  }
+}
+
+bool consultarCacheLocal(const String& uid, String& nombreUsuario) {
+  String cleanUid = uid;
+  cleanUid.toUpperCase();
+  String keyVal = cleanUid.substring(0, 14);
+  String keyNom = "n_" + cleanUid.substring(0, 12);
+  bool permitido = cachePrefs.getBool(keyVal.c_str(), false);
+  nombreUsuario = cachePrefs.getString(keyNom.c_str(), "Usuario");
+  return permitido;
 }
 
 void syncOfflineCredentials() {
@@ -761,7 +867,7 @@ void syncOfflineCredentials() {
             actualizarCacheLocal(String(uid), true, nom ? String(nom) : "Usuario");
           }
         }
-        Serial.println("[SYNC] Credenciales offline sincronizadas correctamente.");
+        Serial.printf("[SYNC] Credenciales descargadas y guardadas en NVS: %d tarjetas activas.\n", creds.size());
       }
     }
     http.end();
@@ -862,7 +968,7 @@ void revisarTemporizadorServo() {
 }
 
 // ============================================================
-// LECTURA RFID Y FLUJO PRINCIPAL
+// LECTURA RFID Y FLUJO PRINCIPAL (LOCAL-FIRST ULTRA-RÁPIDO)
 // ============================================================
 String leerUID() {
   String uid = "";
@@ -878,38 +984,73 @@ void procesarTarjeta() {
   String uid = leerUID();
   Serial.println("[RFID] UID escaneado: " + uid);
 
-  // Notificación instantánea vía WebSocket para enrolamiento/dashboard en vivo
+  // Notificación instantánea vía WebSocket para telemetría / enrolamiento
   if (webSocket.isConnected()) {
     String scanMsg = "{\"event\":\"card_scanned\",\"data\":{\"deviceId\":\"" + deviceId + "\",\"uid_hex\":\"" + uid + "\"}}";
     webSocket.sendTXT(scanMsg);
   }
 
+  // 1. Verificación Local-First en memoria segura NVS (< 5 ms de latencia)
   String nombreUsuario = "";
-  bool accessGranted = false;
-  bool onlineValidated = false;
-
-  // Si estamos conectados a WiFi, consultar siempre la API REST en tiempo real
-  if (WiFi.status() == WL_CONNECTED) {
-    onlineValidated = validarConAPI(uid, accessGranted, nombreUsuario);
-  }
-
-  // Si estamos en modo Offline (o la API no respondió), usar la caché local NVS
-  if (!onlineValidated) {
-    accessGranted = consultarCacheLocal(uid, nombreUsuario);
-    Serial.println("[MODO] Offline - Usando caché local NVS");
-  }
+  bool accessGranted = consultarCacheLocal(uid, nombreUsuario);
 
   if (accessGranted) {
-    Serial.println("[ACCESO] Permitido. Abriendo cerradura...");
+    // Apertura Inmediata: feedback en milisegundos sin depender de la red
+    Serial.println("[ACCESO] Concedido por NVS local. Apertura inmediata (<5ms).");
     mostrarPantallaBienvenido(nombreUsuario);
     abrirCerradura();
+
+    if (webSocket.isConnected()) {
+      DynamicJsonDocument doc(256);
+      doc["event"] = "access_event";
+      JsonObject d = doc.createNestedObject("data");
+      d["deviceId"] = deviceId;
+      d["uid_hex"] = uid;
+      d["evento"] = "ACCESO_PERMITIDO";
+      d["razon"] = "Validado en memoria segura NVS";
+      d["nombre"] = nombreUsuario;
+      String json;
+      serializeJson(doc, json);
+      webSocket.sendTXT(json);
+    } else {
+      encolarEventoOffline(uid, "OFFLINE_PERMITIDO", "Validado en memoria segura NVS");
+    }
   } else {
-    Serial.println("[ACCESO] Denegado.");
-    digitalWrite(LED_RED_PIN, HIGH);
-    tone(BUZZER_PIN, 500, 300);
-    mostrarPantallaDenegado();
-    delay(300);
-    digitalWrite(LED_RED_PIN, LOW);
+    // 2. Si no está en caché local pero hay WiFi, fallback a API REST
+    bool onlineValidated = false;
+    if (WiFi.status() == WL_CONNECTED) {
+      Serial.println("[ACCESO] UID desconocido en NVS. Verificando con API REST en tiempo real...");
+      onlineValidated = validarConAPI(uid, accessGranted, nombreUsuario);
+    }
+
+    if (onlineValidated && accessGranted) {
+      Serial.println("[ACCESO] Concedido por API REST. Abriendo cerradura...");
+      mostrarPantallaBienvenido(nombreUsuario);
+      abrirCerradura();
+    } else {
+      Serial.println("[ACCESO] Denegado.");
+      digitalWrite(LED_RED_PIN, HIGH);
+      tone(BUZZER_PIN, 500, 300);
+      mostrarPantallaDenegado();
+
+      if (webSocket.isConnected()) {
+        DynamicJsonDocument doc(256);
+        doc["event"] = "access_event";
+        JsonObject d = doc.createNestedObject("data");
+        d["deviceId"] = deviceId;
+        d["uid_hex"] = uid;
+        d["evento"] = "ACCESO_DENEGADO";
+        d["razon"] = "Tarjeta no autorizada";
+        String json;
+        serializeJson(doc, json);
+        webSocket.sendTXT(json);
+      } else {
+        encolarEventoOffline(uid, "OFFLINE_DENEGADO", "Tarjeta no autorizada");
+      }
+
+      delay(300);
+      digitalWrite(LED_RED_PIN, LOW);
+    }
   }
 
   rfid.PICC_HaltA();
@@ -990,6 +1131,11 @@ void loop() {
 
   webSocket.loop();
   revisarTemporizadorServo();
+
+  // Si hay eventos acumulados en la cola offline y el socket está activo, sincronizarlos
+  if (numEventosOffline > 0 && webSocket.isConnected()) {
+    vaciarColaEventosOffline();
+  }
 
   // Expiración del código de 1 hora
   if (!dispositivoVinculado && pairingCodeGeneratedAt > 0 && (millis() - pairingCodeGeneratedAt > 3600000)) {

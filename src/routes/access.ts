@@ -76,7 +76,40 @@ router.get('/check-pairing/:id', async (req: Request, res: Response) => {
 });
 
 /**
+ * Registra un log de acceso de forma segura sin abortar la respuesta al dispositivo.
+ * Si la base de datos tiene una partición pendiente o error temporal, se advierte en consola
+ * pero NO se bloquea el paso físico de la persona autorizada.
+ */
+async function safeInsertLog(
+  dispositivoId: string,
+  uidHex: string,
+  evento: string,
+  razon: string,
+  usuarioId?: string | null,
+  timestamp?: Date
+): Promise<void> {
+  try {
+    if (usuarioId) {
+      await pool.query(
+        `INSERT INTO logs_acceso (dispositivo_id, uid_leido, usuario_id, evento, razon, timestamp)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [dispositivoId, uidHex, usuarioId, evento, razon, timestamp || new Date()]
+      );
+    } else {
+      await pool.query(
+        `INSERT INTO logs_acceso (dispositivo_id, uid_leido, evento, razon, timestamp)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [dispositivoId, uidHex, evento, razon, timestamp || new Date()]
+      );
+    }
+  } catch (err: any) {
+    console.error('[ACCESS-LOG] Advertencia al guardar log en logs_acceso:', err.message);
+  }
+}
+
+/**
  * POST /api/v1/access/validate
+ * Validación de tarjeta RFID en tiempo real con auditoría desacoplada (fail-safe).
  * Body: { device_id: string, uid_hex: string }
  * Respuesta: { access_granted: boolean, reason: string }
  */
@@ -88,21 +121,23 @@ router.post('/validate', async (req: Request, res: Response) => {
     return;
   }
 
-  const client = await pool.connect();
   try {
-    await client.query('BEGIN');
+    // 1. Auto-registro / Heartbeat del dispositivo
+    try {
+      await pool.query(
+        `INSERT INTO dispositivos_cerradura (id, ubicacion, estado_conexion, ultimo_heartbeat, direccion_ip)
+         VALUES ($1, 'Pendiente de vinculación', 'ONLINE', CURRENT_TIMESTAMP, COALESCE($2, '0.0.0.0'))
+         ON CONFLICT (id) DO UPDATE SET
+           estado_conexion = 'ONLINE',
+           ultimo_heartbeat = CURRENT_TIMESTAMP,
+           direccion_ip = COALESCE($2, dispositivos_cerradura.direccion_ip)`,
+        [device_id, req.ip]
+      );
+    } catch (heartbeatErr: any) {
+      console.warn('[ACCESS] Error registrando heartbeat:', heartbeatErr.message);
+    }
 
-    // Auto-registro / Heartbeat del dispositivo para garantizar integridad de FK en logs_acceso
-    await client.query(
-      `INSERT INTO dispositivos_cerradura (id, ubicacion, estado_conexion, ultimo_heartbeat, direccion_ip)
-       VALUES ($1, 'Pendiente de vinculación', 'ONLINE', CURRENT_TIMESTAMP, COALESCE($2, '0.0.0.0'))
-       ON CONFLICT (id) DO UPDATE SET
-         estado_conexion = 'ONLINE',
-         ultimo_heartbeat = CURRENT_TIMESTAMP,
-         direccion_ip = COALESCE($2, dispositivos_cerradura.direccion_ip)`,
-      [device_id, req.ip]
-    );
-
+    // 2. Consulta de credencial
     const credQuery = `
       SELECT c.id AS credencial_id, c.estado AS estado_cred,
              u.id AS usuario_id, u.nombre, u.apellido, u.estado AS estado_usr
@@ -110,15 +145,10 @@ router.post('/validate', async (req: Request, res: Response) => {
       JOIN usuarios u ON c.usuario_id = u.id
       WHERE c.uid_hex = $1;
     `;
-    const credRes = await client.query(credQuery, [uid_hex]);
+    const credRes = await pool.query(credQuery, [uid_hex]);
 
     if (credRes.rows.length === 0) {
-      await client.query(
-        `INSERT INTO logs_acceso (dispositivo_id, uid_leido, evento, razon)
-         VALUES ($1, $2, 'DENEGADO', 'Tarjeta no registrada')`,
-        [device_id, uid_hex]
-      );
-      await client.query('COMMIT');
+      safeInsertLog(device_id, uid_hex, 'DENEGADO', 'Tarjeta no registrada');
 
       broadcastToWeb('access_event', {
         device_id,
@@ -135,12 +165,7 @@ router.post('/validate', async (req: Request, res: Response) => {
     const { usuario_id, nombre, apellido, estado_cred, estado_usr } = credRes.rows[0];
 
     if (estado_cred !== 'ACTIVA' || estado_usr !== 'ACTIVO') {
-      await client.query(
-        `INSERT INTO logs_acceso (dispositivo_id, uid_leido, usuario_id, evento, razon)
-         VALUES ($1, $2, $3, 'DENEGADO', 'Credencial o usuario inactivo')`,
-        [device_id, uid_hex, usuario_id]
-      );
-      await client.query('COMMIT');
+      safeInsertLog(device_id, uid_hex, 'DENEGADO', 'Credencial o usuario inactivo', usuario_id);
 
       broadcastToWeb('access_event', {
         device_id,
@@ -163,15 +188,10 @@ router.post('/validate', async (req: Request, res: Response) => {
         AND CURRENT_TIME BETWEEN hora_inicio AND hora_fin
         AND fecha_limite >= CURRENT_TIMESTAMP;
     `;
-    const permRes = await client.query(permQuery, [usuario_id, device_id]);
+    const permRes = await pool.query(permQuery, [usuario_id, device_id]);
 
     if (permRes.rows.length > 0) {
-      await client.query(
-        `INSERT INTO logs_acceso (dispositivo_id, uid_leido, usuario_id, evento, razon)
-         VALUES ($1, $2, $3, 'PERMITIDO', 'Acceso autorizado')`,
-        [device_id, uid_hex, usuario_id]
-      );
-      await client.query('COMMIT');
+      safeInsertLog(device_id, uid_hex, 'PERMITIDO', 'Acceso autorizado', usuario_id);
 
       broadcastToWeb('access_event', {
         device_id,
@@ -193,12 +213,7 @@ router.post('/validate', async (req: Request, res: Response) => {
       return;
     }
 
-    await client.query(
-      `INSERT INTO logs_acceso (dispositivo_id, uid_leido, usuario_id, evento, razon)
-       VALUES ($1, $2, $3, 'DENEGADO', 'Sin permiso en este horario/dispositivo')`,
-      [device_id, uid_hex, usuario_id]
-    );
-    await client.query('COMMIT');
+    safeInsertLog(device_id, uid_hex, 'DENEGADO', 'Sin permiso en este horario/dispositivo', usuario_id);
 
     broadcastToWeb('access_event', {
       device_id,
@@ -213,11 +228,8 @@ router.post('/validate', async (req: Request, res: Response) => {
 
     res.status(200).json({ access_granted: false, reason: 'Sin permiso para esta puerta/horario' });
   } catch (err) {
-    await client.query('ROLLBACK');
     console.error('[ACCESS] Error en validación:', err);
     res.status(500).json({ error: 'Error interno al procesar validación' });
-  } finally {
-    client.release();
   }
 });
 
@@ -285,43 +297,27 @@ router.post('/batch-logs', async (req: Request, res: Response) => {
     return;
   }
 
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    let insertados = 0;
+  let insertados = 0;
+  for (const ev of events) {
+    const uidHex = ev.uid_hex || ev.uid || 'UNKNOWN';
+    const evento = ev.evento || (ev.permitido ? 'OFFLINE_PERMITIDO' : 'OFFLINE_DENEGADO');
+    const razon = ev.razon || 'Validado en caché local NVS';
+    const ts = ev.timestamp ? new Date(ev.timestamp) : new Date();
 
-    for (const ev of events) {
-      const uidHex = ev.uid_hex || ev.uid || 'UNKNOWN';
-      const evento = ev.evento || (ev.permitido ? 'OFFLINE_PERMITIDO' : 'OFFLINE_DENEGADO');
-      const razon = ev.razon || 'Validado en caché local NVS';
-      const ts = ev.timestamp ? new Date(ev.timestamp) : new Date();
+    safeInsertLog(device_id, uidHex, evento, razon, null, ts);
+    insertados++;
 
-      await client.query(
-        `INSERT INTO logs_acceso (dispositivo_id, uid_leido, evento, razon, timestamp)
-         VALUES ($1, $2, $3, $4, $5)`,
-        [device_id, uidHex, evento, razon, ts]
-      );
-      insertados++;
-
-      broadcastToWeb('access_event', {
-        device_id,
-        uid_hex: uidHex,
-        evento,
-        razon,
-        timestamp: ts,
-        origen: 'OFFLINE_HTTP_BATCH'
-      });
-    }
-
-    await client.query('COMMIT');
-    res.json({ ok: true, mensaje: 'Lote offline procesado', procesados: insertados });
-  } catch (err) {
-    await client.query('ROLLBACK');
-    console.error('[ACCESS] Error al procesar batch logs:', err);
-    res.status(500).json({ error: 'Error interno al registrar lote offline' });
-  } finally {
-    client.release();
+    broadcastToWeb('access_event', {
+      device_id,
+      uid_hex: uidHex,
+      evento,
+      razon,
+      timestamp: ts,
+      origen: 'OFFLINE_HTTP_BATCH'
+    });
   }
+
+  res.json({ ok: true, mensaje: 'Lote offline procesado', procesados: insertados });
 });
 
 export default router;

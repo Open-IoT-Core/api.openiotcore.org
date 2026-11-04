@@ -26,6 +26,23 @@ export async function ensureLogPartitions(): Promise<void> {
       return;
     }
 
+    // 2. Verificar si el usuario actual tiene permisos de OWNER o SUPERUSER en logs_acceso
+    const checkOwner = await pool.query(`
+      SELECT r.rolname AS owner_name, current_user AS curr_user,
+             (r.rolname = current_user) OR COALESCE((SELECT rolsuper FROM pg_roles WHERE rolname = current_user), false) AS can_alter
+      FROM pg_class c
+      JOIN pg_roles r ON r.oid = c.relowner
+      WHERE c.relname = 'logs_acceso';
+    `);
+
+    if (checkOwner.rows.length > 0) {
+      const { can_alter, owner_name, curr_user } = checkOwner.rows[0];
+      if (!can_alter) {
+        console.warn(`[DB-PARTITIONS] El usuario '${curr_user}' no es propietario de 'logs_acceso' (propietario actual: '${owner_name}'). Para permitir auto-particionado ejecuta en PostgreSQL: ALTER TABLE logs_acceso OWNER TO ${curr_user};`);
+        return;
+      }
+    }
+
     const now = new Date();
     const currentYear = now.getUTCFullYear();
     const currentMonth = now.getUTCMonth(); // 0-indexed (0 = Enero, 10 = Noviembre)

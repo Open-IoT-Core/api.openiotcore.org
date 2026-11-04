@@ -182,39 +182,33 @@ export function initWebSocketServer(server: HttpServer): WebSocketServer {
 async function procesarLoteEventosOffline(deviceId: string, events: any[]): Promise<void> {
   if (!events || events.length === 0) return;
 
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    for (const ev of events) {
-      const uidHex = ev.uid_hex || ev.uid || 'UNKNOWN';
-      const evento = ev.evento || (ev.permitido ? 'OFFLINE_PERMITIDO' : 'OFFLINE_DENEGADO');
-      const razon = ev.razon || 'Validado en memoria segura NVS';
-      const ts = ev.timestamp ? new Date(ev.timestamp) : new Date();
+  for (const ev of events) {
+    const uidHex = ev.uid_hex || ev.uid || 'UNKNOWN';
+    const evento = ev.evento || (ev.permitido ? 'OFFLINE_PERMITIDO' : 'OFFLINE_DENEGADO');
+    const razon = ev.razon || 'Validado en memoria segura NVS';
+    const ts = ev.timestamp ? new Date(ev.timestamp) : new Date();
 
-      await client.query(
+    try {
+      await pool.query(
         `INSERT INTO logs_acceso (dispositivo_id, uid_leido, evento, razon, timestamp)
          VALUES ($1, $2, $3, $4, $5)`,
         [deviceId, uidHex, evento, razon, ts]
       );
-
-      // Notificar a clientes web en tiempo real
-      broadcastToWeb('access_event', {
-        device_id: deviceId,
-        uid_hex: uidHex,
-        evento,
-        razon,
-        timestamp: ts,
-        origen: 'OFFLINE_BATCH'
-      });
+    } catch (err: any) {
+      console.warn('[OFFLINE-SYNC] Advertencia al guardar evento en logs_acceso:', err.message);
     }
-    await client.query('COMMIT');
-    console.log(`[OFFLINE-SYNC] Se procesaron ${events.length} registros offline de ${deviceId}`);
-  } catch (err) {
-    await client.query('ROLLBACK');
-    console.error('[OFFLINE-SYNC] Error guardando lote offline:', err);
-  } finally {
-    client.release();
+
+    // Notificar a clientes web en tiempo real
+    broadcastToWeb('access_event', {
+      device_id: deviceId,
+      uid_hex: uidHex,
+      evento,
+      razon,
+      timestamp: ts,
+      origen: 'OFFLINE_BATCH'
+    });
   }
+  console.log(`[OFFLINE-SYNC] Se procesaron ${events.length} registros offline de ${deviceId}`);
 }
 
 /**

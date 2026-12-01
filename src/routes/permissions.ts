@@ -21,7 +21,7 @@ router.get('/', async (req: Request, res: Response) => {
 
   try {
     const result = await pool.query(
-      `SELECT p.*, u.nombre, u.apellido, d.ubicacion
+      `SELECT p.*, u.nombre, u.apellido, d.nombre AS dispositivo_nombre, d.ubicacion
        FROM permisos p
        JOIN usuarios u ON u.id = p.usuario_id
        JOIN dispositivos_cerradura d ON d.id = p.dispositivo_id

@@ -87,7 +87,7 @@ router.post('/announce-pairing', async (req: Request, res: Response) => {
 router.get('/check-pairing/:id', async (req: Request, res: Response) => {
   try {
     const result = await pool.query(
-      `SELECT propietario_id, ubicacion FROM dispositivos_cerradura WHERE id = $1`,
+      `SELECT propietario_id, nombre FROM dispositivos_cerradura WHERE id = $1`,
       [req.params.id]
     );
     if (result.rows.length === 0) {
@@ -97,7 +97,7 @@ router.get('/check-pairing/:id', async (req: Request, res: Response) => {
     res.json({
       device_id: req.params.id,
       vinculado: Boolean(result.rows[0].propietario_id),
-      nombre: result.rows[0].ubicacion,
+      nombre: result.rows[0].nombre,
     });
   } catch (err) {
     console.error('[ACCESS] Error consultando pairing:', err);

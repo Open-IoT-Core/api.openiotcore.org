@@ -158,7 +158,7 @@ router.get('/my-devices', requireAuth, async (req: Request, res: Response) => {
        FROM dispositivos_cerradura d
        LEFT JOIN permisos p ON p.dispositivo_id = d.id AND p.usuario_id = $1 AND p.activo = TRUE
        WHERE d.propietario_id = $1 OR p.id IS NOT NULL
-       ORDER BY d.ubicacion`,
+       ORDER BY d.nombre, d.ubicacion`,
       [userId]
     );
 
@@ -367,6 +367,10 @@ router.post('/', requireAuth, requireRole('ADMIN'), async (req: Request, res: Re
 
   if (!id || !ubicacion || !zona_piso || !direccion_ip || !mac_address) {
     res.status(400).json({ error: 'id, ubicacion, zona_piso, direccion_ip y mac_address son obligatorios' });
+    return;
+  }
+  if (nombre != null && nombre !== '' && (typeof nombre !== 'string' || nombre.trim().length < 2 || nombre.trim().length > 100)) {
+    res.status(400).json({ error: 'El nombre de la puerta debe tener entre 2 y 100 caracteres' });
     return;
   }
 

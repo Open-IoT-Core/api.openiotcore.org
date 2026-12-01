@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import pool from '../config/db';
 import { requireAuth } from '../middleware/auth';
 import { registrarAuditoria } from '../utils/audit';
-import { broadcastToWeb, notifyDeviceSync, broadcastToAllDevices } from '../websocket/server';
+import { broadcastToWeb, broadcastToAllDevices } from '../websocket/server';
 
 const router = Router();
 

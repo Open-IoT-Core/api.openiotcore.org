@@ -1427,7 +1427,7 @@ void setup() {
   digitalWrite(RELAY_1_PIN, HIGH);
   digitalWrite(RELAY_2_PIN, HIGH);
 
-  setenv("TZ", "PET-5", 1);
+  setenv("TZ", "PET5", 1);
   tzset();
 
   cfgPrefs.begin("cfg", false);

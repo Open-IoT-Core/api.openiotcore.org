@@ -35,7 +35,7 @@ router.get('/', async (req: Request, res: Response) => {
     );
 
     const dataResult = await pool.query(
-      `SELECT l.id, l.timestamp, l.dispositivo_id, d.ubicacion, l.uid_leido,
+      `SELECT l.id, l.timestamp, l.dispositivo_id, d.nombre AS dispositivo_nombre, d.ubicacion, l.uid_leido,
               u.nombre, u.apellido, l.evento, l.razon
        FROM logs_acceso l
        LEFT JOIN dispositivos_cerradura d ON d.id = l.dispositivo_id
@@ -64,7 +64,7 @@ router.get('/export', async (req: Request, res: Response) => {
 
   try {
     const result = await pool.query(
-      `SELECT l.timestamp, l.dispositivo_id, d.ubicacion, l.uid_leido,
+      `SELECT l.timestamp, l.dispositivo_id, d.nombre AS dispositivo_nombre, d.ubicacion, l.uid_leido,
               u.nombre, u.apellido, l.evento, l.razon
        FROM logs_acceso l
        LEFT JOIN dispositivos_cerradura d ON d.id = l.dispositivo_id

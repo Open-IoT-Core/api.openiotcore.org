@@ -15,6 +15,11 @@ npm run create-admin -- admin@openiotcore.org "unaClaveSegura123" Ada Lovelace
 Sin Docker: crea la base de datos, corre `database/schema.sql`, configura
 `.env` con tus credenciales de PostgreSQL y luego `npm install && npm start`.
 
+En instalaciones existentes, respalda la base de datos y ejecuta una vez
+`database/migrations/20261130_door_names_unique_pairing.sql` antes de desplegar esta versión.
+La migración agrega el nombre visible de cada puerta y una restricción única para
+los códigos temporales de vinculación.
+
 ## Autenticación
 
 Casi todas las rutas (excepto `/api/v1/access/*` y `/api/v1/auth/login`) piden

@@ -350,12 +350,8 @@ router.get('/offline-sync', async (req: Request, res: Response) => {
          u.nombre,
          u.apellido,
          CASE
-           -- Sin ninguna política configurada para la persona: acceso 24/7.
-           WHEN NOT EXISTS (
-             SELECT 1 FROM permisos configured
-             WHERE configured.usuario_id = c.usuario_id
-               AND configured.dispositivo_id = $1
-           ) THEN JSON_BUILD_ARRAY(
+           -- Sin políticas para esta combinación usuario/lector: acceso 24/7.
+           WHEN NOT policy.has_policy THEN JSON_BUILD_ARRAY(
              JSON_BUILD_OBJECT(
                'hora_inicio', '00:00:00',
                'hora_fin', '23:59:59',
@@ -363,34 +359,45 @@ router.get('/offline-sync', async (req: Request, res: Response) => {
                'fecha_limite', TO_CHAR(c.expira_en AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS') || 'Z'
              )
            )
-           ELSE JSON_AGG(
-             JSON_BUILD_OBJECT(
-               'hora_inicio', TO_CHAR(p.hora_inicio, 'HH24:MI:SS'),
-               'hora_fin', TO_CHAR(p.hora_fin, 'HH24:MI:SS'),
-               'dias_semana', p.dias_semana,
-               'fecha_limite', TO_CHAR(p.fecha_limite AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS') || 'Z'
-             )
-             ORDER BY p.hora_inicio, p.hora_fin
-           ) FILTER (WHERE p.id IS NOT NULL)
+           -- Con política configurada: solo enviar reglas activas y vigentes.
+           ELSE COALESCE(policy.active_rules, '[]'::json)
          END AS reglas
        FROM credenciales c
-       JOIN usuarios u ON u.id = c.usuario_id AND u.estado = 'ACTIVO'
-       LEFT JOIN permisos p
-         ON p.usuario_id = c.usuario_id
-        AND p.dispositivo_id = $1
-        AND p.activo = TRUE
-        AND p.fecha_limite >= CURRENT_TIMESTAMP
-       WHERE c.estado = 'ACTIVA'
-         AND c.expira_en >= CURRENT_TIMESTAMP
-         AND (
-           p.id IS NOT NULL
-           OR NOT EXISTS (
-             SELECT 1 FROM permisos configured
+       JOIN usuarios u
+         ON u.id = c.usuario_id
+        AND u.estado = 'ACTIVO'
+       CROSS JOIN LATERAL (
+         SELECT
+           EXISTS (
+             SELECT 1
+             FROM permisos configured
              WHERE configured.usuario_id = c.usuario_id
                AND configured.dispositivo_id = $1
-           )
+           ) AS has_policy,
+           (
+             SELECT JSON_AGG(
+               JSON_BUILD_OBJECT(
+                 'hora_inicio', TO_CHAR(p.hora_inicio, 'HH24:MI:SS'),
+                 'hora_fin', TO_CHAR(p.hora_fin, 'HH24:MI:SS'),
+                 'dias_semana', p.dias_semana,
+                 'fecha_limite', TO_CHAR(p.fecha_limite AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS') || 'Z'
+               )
+               ORDER BY p.hora_inicio, p.hora_fin
+             )
+             FROM permisos p
+             WHERE p.usuario_id = c.usuario_id
+               AND p.dispositivo_id = $1
+               AND p.activo = TRUE
+               AND p.fecha_limite >= CURRENT_TIMESTAMP
+           ) AS active_rules
+       ) AS policy
+       WHERE c.estado = 'ACTIVA'
+         AND c.expira_en >= CURRENT_TIMESTAMP
+         -- Si sí hay política, pero todas están pausadas/vencidas, no cachear.
+         AND (
+           NOT policy.has_policy
+           OR COALESCE(JSON_ARRAY_LENGTH(policy.active_rules), 0) > 0
          )
-       GROUP BY c.uid_hex, c.usuario_id, u.nombre, u.apellido
        ORDER BY c.uid_hex`,
       [deviceId]
     );

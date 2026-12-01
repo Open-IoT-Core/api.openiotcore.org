@@ -69,7 +69,7 @@ int    apiPort           = 443;
 const char* API_VALIDATE_URI = "/api/v1/access/validate";
 
 // Tiempo que la cerradura/servo permanece "abierta"
-const unsigned long DURACION_APERTURA_MS = 5000;
+const unsigned long DURACION_APERTURA_MS = 10000; // Tiempo abierta antes del pulso de cierre
 const unsigned long TIMEOUT_WIFI_MS = 15000;
 
 // ============================================================
@@ -969,6 +969,7 @@ bool validarConAPI(const String& uid, bool& accessGranted, String& nombreUsuario
 // ============================================================
 // Los módulos de relé son activos en LOW: HIGH apagado y LOW activado.
 // El relé 1 aplica el pulso de apertura; el relé 2 aplica el pulso de cierre.
+// Cada bobina recibe solo 500 ms; la puerta permanece abierta 10 s entre ambos pulsos.
 void abrirCerradura() {
   digitalWrite(RELAY_1_PIN, HIGH);
   digitalWrite(RELAY_2_PIN, HIGH);

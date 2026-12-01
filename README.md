@@ -17,10 +17,18 @@ npm run create-admin -- admin@openiotcore.org "unaClaveSegura123" Ada Lovelace
 Sin Docker: crea la base de datos, corre `database/schema.sql`, configura
 `.env` con tus credenciales de PostgreSQL y luego `npm install && npm start`.
 
-En instalaciones existentes, respalda la base de datos y ejecuta una vez
-`database/migrations/20261130_door_names_unique_pairing.sql` antes de desplegar esta versión.
-La migración agrega el nombre visible de cada puerta y una restricción única para
-los códigos temporales de vinculación.
+En instalaciones existentes, respalda la base de datos y ejecuta las migraciones pendientes antes de desplegar:
+
+- `database/migrations/20261130_door_names_unique_pairing.sql`: agrega el nombre visible de cada puerta y una restricción única para los códigos temporales de vinculación.
+- `database/migrations/20261201_offline_event_receipts.sql`: crea los recibos idempotentes que permiten confirmar lotes de eventos del ESP32 sin duplicar registros cuando se reintenta un envío.
+
+Ejemplo: `psql -d control_acceso_db -f database/migrations/20261201_offline_event_receipts.sql`.
+
+## Auditoría offline del ESP32
+
+Cuando una tarjeta está autorizada en la caché NVS, el firmware acciona la cerradura localmente y después encola el evento sin esperar a la API. La cola admite hasta 32 eventos y se conserva en NVS incluso si el ESP32 se reinicia o pierde alimentación. El dispositivo envía los lotes por WebSocket y solo elimina los eventos cuando recibe `offline_events_ack` con todos sus `event_id`, enviado por el backend después del `COMMIT` en PostgreSQL. Si se pierde el ACK, reintenta el mismo lote; `offline_event_receipts` evita duplicados.
+
+El backend resuelve el titular desde el UID de `credenciales`, registra el evento y sincroniza la hora del ESP32 usando el reloj del servidor al conectar. Para activar este flujo en instalaciones existentes, ejecuta primero la migración `20261201_offline_event_receipts.sql` y después despliega el backend y vuelve a cargar `firmware/cerradura_inteligente.ino` en el ESP32.
 
 ## Autenticación
 

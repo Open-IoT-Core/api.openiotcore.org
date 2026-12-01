@@ -170,7 +170,7 @@ router.post('/validate', async (req: Request, res: Response) => {
 
     // 2. Consulta de credencial
     const credQuery = `
-      SELECT c.id AS credencial_id, c.estado AS estado_cred,
+      SELECT c.id AS credencial_id, c.estado AS estado_cred, c.expira_en,
              u.id AS usuario_id, u.nombre, u.apellido, u.estado AS estado_usr
       FROM credenciales c
       JOIN usuarios u ON c.usuario_id = u.id
@@ -193,7 +193,7 @@ router.post('/validate', async (req: Request, res: Response) => {
       return;
     }
 
-    const { usuario_id, nombre, apellido, estado_cred, estado_usr } = credRes.rows[0];
+    const { usuario_id, nombre, apellido, estado_cred, estado_usr, expira_en } = credRes.rows[0];
 
     if (estado_cred !== 'ACTIVA' || estado_usr !== 'ACTIVO') {
       safeInsertLog(device_id, uid_hex, 'DENEGADO', 'Credencial o usuario inactivo', usuario_id);
@@ -210,6 +210,22 @@ router.post('/validate', async (req: Request, res: Response) => {
       });
 
       res.status(200).json({ access_granted: false, reason: 'Credencial inactiva' });
+      return;
+    }
+
+    if (new Date(expira_en).getTime() < Date.now()) {
+      safeInsertLog(device_id, uid_hex, 'DENEGADO', 'Credencial expirada', usuario_id);
+      broadcastToWeb('access_event', {
+        device_id,
+        uid_hex,
+        usuario_id,
+        nombre,
+        apellido,
+        evento: 'DENEGADO',
+        razon: 'Credencial expirada',
+        timestamp: new Date(),
+      });
+      res.status(200).json({ access_granted: false, reason: 'Credencial expirada' });
       return;
     }
 
@@ -333,7 +349,7 @@ router.get('/offline-sync', async (req: Request, res: Response) => {
          ) AS reglas
        FROM permisos p
        JOIN usuarios u ON u.id = p.usuario_id AND u.estado = 'ACTIVO'
-       JOIN credenciales c ON c.usuario_id = u.id AND c.estado = 'ACTIVA'
+       JOIN credenciales c ON c.usuario_id = u.id AND c.estado = 'ACTIVA' AND c.expira_en >= CURRENT_TIMESTAMP
        WHERE p.dispositivo_id = $1
          AND p.activo = TRUE
          AND p.fecha_limite >= CURRENT_TIMESTAMP

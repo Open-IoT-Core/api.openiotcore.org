@@ -213,11 +213,49 @@ router.post('/validate', async (req: Request, res: Response) => {
       return;
     }
 
+    // Los horarios siempre se evalúan en la zona horaria del proyecto (Perú),
+    // no en la zona horaria del contenedor PostgreSQL.
+    // En rangos nocturnos, los minutos después de medianoche pertenecen al día
+    // en que comenzó la ventana (por ejemplo, lunes 22:00 -> martes 06:00).
     const permQuery = `
-      SELECT id FROM permisos
-      WHERE usuario_id = $1 AND dispositivo_id = $2 AND activo = TRUE
-        AND CURRENT_TIME BETWEEN hora_inicio AND hora_fin
-        AND fecha_limite >= CURRENT_TIMESTAMP;
+      WITH reloj AS (
+        SELECT CURRENT_TIMESTAMP AT TIME ZONE 'America/Lima' AS hora_local
+      )
+      SELECT p.id
+      FROM permisos p
+      CROSS JOIN reloj r
+      WHERE p.usuario_id = $1
+        AND p.dispositivo_id = $2
+        AND p.activo = TRUE
+        AND p.fecha_limite >= CURRENT_TIMESTAMP
+        AND (
+          (
+            p.hora_inicio <= p.hora_fin
+            AND r.hora_local::time BETWEEN p.hora_inicio AND p.hora_fin
+            AND EXTRACT(ISODOW FROM r.hora_local)::int = ANY(p.dias_semana)
+          )
+          OR
+          (
+            p.hora_inicio > p.hora_fin
+            AND (
+              (
+                r.hora_local::time >= p.hora_inicio
+                AND EXTRACT(ISODOW FROM r.hora_local)::int = ANY(p.dias_semana)
+              )
+              OR
+              (
+                r.hora_local::time <= p.hora_fin
+                AND (
+                  CASE
+                    WHEN EXTRACT(ISODOW FROM r.hora_local)::int = 1 THEN 7
+                    ELSE EXTRACT(ISODOW FROM r.hora_local)::int - 1
+                  END
+                ) = ANY(p.dias_semana)
+              )
+            )
+          )
+        )
+      LIMIT 1
     `;
     const permRes = await pool.query(permQuery, [usuario_id, device_id]);
 
@@ -279,32 +317,41 @@ router.get('/offline-sync', async (req: Request, res: Response) => {
 
   try {
     const result = await pool.query(
-      `SELECT DISTINCT
+      `SELECT
          c.uid_hex,
          c.usuario_id,
          u.nombre,
          u.apellido,
-         p.hora_inicio,
-         p.hora_fin,
-         p.dias_semana,
-         p.fecha_limite
+         JSON_AGG(
+           JSON_BUILD_OBJECT(
+             'hora_inicio', TO_CHAR(p.hora_inicio, 'HH24:MI:SS'),
+             'hora_fin', TO_CHAR(p.hora_fin, 'HH24:MI:SS'),
+             'dias_semana', p.dias_semana,
+             'fecha_limite', p.fecha_limite
+           )
+           ORDER BY p.hora_inicio, p.hora_fin
+         ) AS reglas
        FROM permisos p
        JOIN usuarios u ON u.id = p.usuario_id AND u.estado = 'ACTIVO'
        JOIN credenciales c ON c.usuario_id = u.id AND c.estado = 'ACTIVA'
        WHERE p.dispositivo_id = $1
          AND p.activo = TRUE
          AND p.fecha_limite >= CURRENT_TIMESTAMP
+       GROUP BY c.uid_hex, c.usuario_id, u.nombre, u.apellido
        ORDER BY c.uid_hex`,
       [deviceId]
     );
 
     const rows = result.rows;
     const syncVersion = Date.now();
+    const serverTimeEpoch = Math.floor(Date.now() / 1000);
     const hashSha256 = createHash('sha256').update(JSON.stringify(rows)).digest('hex');
 
     res.json({
       dispositivo_id: deviceId,
       sincronizado_en: new Date().toISOString(),
+      server_time_epoch: serverTimeEpoch,
+      zona_horaria: 'America/Lima',
       sync_version: syncVersion,
       hash_sha256: hashSha256,
       total_credenciales: rows.length,

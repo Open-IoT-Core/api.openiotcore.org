@@ -986,22 +986,55 @@ bool parseHoraSegundos(const char* value, int& secondsOut) {
   return true;
 }
 
+int64_t diasDesdeEpochCivil(int year, unsigned month, unsigned day) {
+  year -= (month <= 2);
+
+  const int era = (year >= 0 ? year : year - 399) / 400;
+  const unsigned yoe = (unsigned)(year - era * 400);
+  const unsigned mp = month > 2 ? month - 3 : month + 9;
+  const unsigned doy = (153 * mp + 2) / 5 + day - 1;
+  const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+
+  return (int64_t)era * 146097LL + (int64_t)doe - 719468LL;
+}
+
 bool parseFechaUtcEpoch(const char* value, time_t& epochOut) {
   if (!value) return false;
+
   int year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0;
-  if (sscanf(value, "%d-%d-%dT%d:%d:%d", &year, &month, &day, &hour, &minute, &second) != 6) {
+  if (sscanf(value, "%d-%d-%dT%d:%d:%d",
+      &year, &month, &day, &hour, &minute, &second) != 6) {
     return false;
   }
 
-  struct tm parsed = {};
-  parsed.tm_year = year - 1900;
-  parsed.tm_mon = month - 1;
-  parsed.tm_mday = day;
-  parsed.tm_hour = hour;
-  parsed.tm_min = minute;
-  parsed.tm_sec = second;
-  epochOut = timegm(&parsed);
-  return epochOut > 0;
+  if (year < 1970 || month < 1 || month > 12 ||
+      day < 1 || hour < 0 || hour > 23 ||
+      minute < 0 || minute > 59 || second < 0 || second > 59) {
+    return false;
+  }
+
+  const int daysInMonth[] = {
+    31, 28, 31, 30, 31, 30,
+    31, 31, 30, 31, 30, 31
+  };
+
+  const bool leapYear =
+    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+
+  int maxDay = daysInMonth[month - 1];
+  if (month == 2 && leapYear) maxDay = 29;
+  if (day > maxDay) return false;
+
+  const int64_t epoch =
+    diasDesdeEpochCivil(year, (unsigned)month, (unsigned)day) * 86400LL +
+    (int64_t)hour * 3600LL +
+    (int64_t)minute * 60LL +
+    (int64_t)second;
+
+  if (epoch <= 0) return false;
+
+  epochOut = (time_t)epoch;
+  return true;
 }
 
 bool reglasHorarioPermitidas(const String& rawRules) {

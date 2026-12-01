@@ -12,12 +12,13 @@
      - Soporta conexiones HTTP (puerto 4000) y HTTPS (puerto 443 / SSL / TLS).
      - Conexión WebSocket (WS / WSS) activa para recibir comandos de APERTURA REMOTA desde la Web.
      - Sincronización de credenciales offline (/api/v1/access/offline-sync).
-     - Muestra estado en el OLED SSD1327 y controla el Servo motor.
+     - Muestra estado en el OLED SSD1327 y controla la cerradura mediante dos relés.
 
   PINES PRESERVADOS SIN MODIFICAR:
     RC522 -> SPI (SCK=18, MISO=19, MOSI=23, SS=5, RST=4)
     OLED  -> I2C (SDA=21, SCL=22)
-    SERVO -> GPIO13
+    RELE 1 -> GPIO26 (apertura, activo en LOW)
+    RELE 2 -> GPIO27 (cierre, activo en LOW)
 */
 
 #include <Arduino.h>
@@ -30,7 +31,6 @@
 #include <Wire.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1327.h>
-#include <ESP32Servo.h>
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
 #include <WebSocketsClient.h>
@@ -48,7 +48,9 @@
 #define OLED_SDA   21
 #define OLED_SCL   22
 
-#define SERVO_PIN  13
+#define RELAY_1_PIN 26
+#define RELAY_2_PIN 27
+const unsigned long TIEMPO_PULSO = 500;
 
 // LEDS / BUZZER OPCIONALES (GPIOs libres)
 #define LED_GREEN_PIN 12
@@ -83,10 +85,9 @@ const byte DNS_PORT = 53;
 
 MFRC522 rfid(RFID_SS, RFID_RST);
 Adafruit_SSD1327 display(128, 128, &Wire, -1);
-Servo miServo;
 
 bool modoAP = false;
-bool servoActivo = false;
+bool cerraduraAbierta = false;
 bool dispositivoVinculado = false;
 unsigned long tiempoActivacion = 0;
 unsigned long lastHeartbeat = 0;
@@ -964,24 +965,41 @@ bool validarConAPI(const String& uid, bool& accessGranted, String& nombreUsuario
 }
 
 // ============================================================
-// ACTUADOR (SERVO & INDICADORES)
+// ACTUADOR (DOS RELES & INDICADORES)
 // ============================================================
+// Los módulos de relé son activos en LOW: HIGH apagado y LOW activado.
+// El relé 1 aplica el pulso de apertura; el relé 2 aplica el pulso de cierre.
 void abrirCerradura() {
-  miServo.write(90);
+  digitalWrite(RELAY_1_PIN, HIGH);
+  digitalWrite(RELAY_2_PIN, HIGH);
+
+  Serial.println("[LOCK] Abriendo cerradura...");
+  digitalWrite(RELAY_1_PIN, LOW);
+  delay(TIEMPO_PULSO);
+  digitalWrite(RELAY_1_PIN, HIGH);
+
   digitalWrite(LED_GREEN_PIN, HIGH);
+  digitalWrite(LED_RED_PIN, LOW);
   tone(BUZZER_PIN, 2000, 150);
-  servoActivo = true;
+  cerraduraAbierta = true;
   tiempoActivacion = millis();
 }
 
 void cerrarCerradura() {
-  miServo.write(0);
+  if (!cerraduraAbierta) return;
+
+  digitalWrite(RELAY_1_PIN, HIGH);
+  Serial.println("[LOCK] Cerrando cerradura...");
+  digitalWrite(RELAY_2_PIN, LOW);
+  delay(TIEMPO_PULSO);
+  digitalWrite(RELAY_2_PIN, HIGH);
+
   digitalWrite(LED_GREEN_PIN, LOW);
-  servoActivo = false;
+  cerraduraAbierta = false;
 }
 
-void revisarTemporizadorServo() {
-  if (servoActivo && (millis() - tiempoActivacion >= DURACION_APERTURA_MS)) {
+void revisarTemporizadorCerradura() {
+  if (cerraduraAbierta && (millis() - tiempoActivacion >= DURACION_APERTURA_MS)) {
     cerrarCerradura();
     mostrarPantallaIdle();
   }
@@ -1104,9 +1122,12 @@ void setup() {
   SPI.begin(RFID_SCK, RFID_MISO, RFID_MOSI, RFID_SS);
   rfid.PCD_Init();
 
-  // Inicialización Servo en PIN ORIGINAL 13
-  miServo.attach(SERVO_PIN);
-  miServo.write(0);
+  // Inicialización de los dos relés de cerradura (activos en LOW).
+  // HIGH los mantiene apagados durante el arranque.
+  pinMode(RELAY_1_PIN, OUTPUT);
+  pinMode(RELAY_2_PIN, OUTPUT);
+  digitalWrite(RELAY_1_PIN, HIGH);
+  digitalWrite(RELAY_2_PIN, HIGH);
 
   cfgPrefs.begin("cfg", false);
   cachePrefs.begin("access_cache", false);
@@ -1153,7 +1174,7 @@ void loop() {
   }
 
   webSocket.loop();
-  revisarTemporizadorServo();
+  revisarTemporizadorCerradura();
 
   // Si hay eventos acumulados en la cola offline y el socket está activo, sincronizarlos
   if (numEventosOffline > 0 && webSocket.isConnected()) {

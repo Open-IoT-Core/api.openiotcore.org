@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express';
+import { createHash } from 'node:crypto';
 import pool from '../config/db';
 import { broadcastToWeb } from '../websocket/server';
 
@@ -299,7 +300,7 @@ router.get('/offline-sync', async (req: Request, res: Response) => {
 
     const rows = result.rows;
     const syncVersion = Date.now();
-    const hashSha256 = crypto.createHash('sha256').update(JSON.stringify(rows)).digest('hex');
+    const hashSha256 = createHash('sha256').update(JSON.stringify(rows)).digest('hex');
 
     res.json({
       dispositivo_id: deviceId,

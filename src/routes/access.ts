@@ -16,20 +16,20 @@ const router = Router();
  * el dispositivo ya está reclamado.
  */
 router.post('/announce-pairing', async (req: Request, res: Response) => {
-  const { device_id, pairing_code, mac_address } = req.body as {
-    device_id?: string; pairing_code?: string; mac_address?: string;
-  };
+  const deviceId = String(req.body.device_id || '').trim();
+  const pairingCode = String(req.body.pairing_code || '').trim().toUpperCase();
+  const macAddress = String(req.body.mac_address || '').trim().toUpperCase();
 
-  const deviceId = String(device_id || '').trim();
-  const pairingCode = String(pairing_code || '').trim().toUpperCase();
-  const mac = String(mac_address || '').trim().toUpperCase();
-
-  if (!deviceId || !pairingCode || !mac) {
+  if (!deviceId || !pairingCode || !macAddress) {
     res.status(400).json({ error: 'device_id, pairing_code y mac_address son obligatorios' });
     return;
   }
   if (!/^[A-Z0-9-]{6,24}$/.test(pairingCode)) {
-    res.status(400).json({ error: 'Formato de código de vinculación inválido' });
+    res.status(400).json({ error: 'Formato de código temporal inválido' });
+    return;
+  }
+  if (!/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(macAddress)) {
+    res.status(400).json({ error: 'Dirección MAC inválida' });
     return;
   }
 
@@ -37,8 +37,8 @@ router.post('/announce-pairing', async (req: Request, res: Response) => {
     const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
     const result = await pool.query(
       `INSERT INTO dispositivos_cerradura
-         (id, ubicacion, mac_address, estado_conexion, ultimo_heartbeat, direccion_ip, codigo_vinculacion, codigo_expira_en)
-       VALUES ($1, 'Pendiente de vinculación', $2, 'ONLINE', CURRENT_TIMESTAMP, $3, $4, $5)
+         (id, nombre, ubicacion, mac_address, estado_conexion, ultimo_heartbeat, direccion_ip, codigo_vinculacion, codigo_expira_en)
+       VALUES ($1, 'Puerta sin nombre', 'Pendiente de vinculación', $2, 'ONLINE', CURRENT_TIMESTAMP, $3, $4, $5)
        ON CONFLICT (id) DO UPDATE SET
          estado_conexion = 'ONLINE',
          ultimo_heartbeat = CURRENT_TIMESTAMP,
@@ -47,13 +47,16 @@ router.post('/announce-pairing', async (req: Request, res: Response) => {
          codigo_vinculacion = CASE WHEN dispositivos_cerradura.propietario_id IS NULL THEN EXCLUDED.codigo_vinculacion ELSE NULL END,
          codigo_expira_en = CASE WHEN dispositivos_cerradura.propietario_id IS NULL THEN EXCLUDED.codigo_expira_en ELSE NULL END
        WHERE dispositivos_cerradura.mac_address IS NULL
-          OR dispositivos_cerradura.mac_address = EXCLUDED.mac_address
+          OR UPPER(dispositivos_cerradura.mac_address) = UPPER(EXCLUDED.mac_address)
        RETURNING id, propietario_id`,
-      [deviceId, mac, req.ip, pairingCode, expiresAt]
+      [deviceId, macAddress, req.ip, pairingCode, expiresAt]
     );
 
     if (result.rowCount === 0) {
-      res.status(409).json({ error: 'El identificador ya está asociado a otra dirección MAC' });
+      res.status(409).json({
+        code: 'DEVICE_ID_MAC_CONFLICT',
+        error: 'El identificador de esta puerta ya está asociado a otra dirección MAC',
+      });
       return;
     }
 
@@ -67,8 +70,18 @@ router.post('/announce-pairing', async (req: Request, res: Response) => {
     });
   } catch (err: any) {
     console.error('[ACCESS] Error registrando pairing:', err);
+    if (err.code === '23505' && err.constraint === 'uq_dispositivos_codigo_vinculacion') {
+      res.status(409).json({
+        code: 'PAIRING_CODE_COLLISION',
+        error: 'El código temporal ya está en uso. Genera uno nuevo e inténtalo otra vez.',
+      });
+      return;
+    }
     if (err.code === '23505') {
-      res.status(409).json({ error: 'El código temporal ya está en uso; genera uno nuevo' });
+      res.status(409).json({
+        code: 'DEVICE_ID_MAC_CONFLICT',
+        error: 'La MAC o el identificador de la puerta ya está asociado a otro dispositivo',
+      });
       return;
     }
     res.status(500).json({ error: 'Error interno al registrar el código de vinculación' });

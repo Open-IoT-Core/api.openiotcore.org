@@ -96,6 +96,7 @@ bool dispositivoVinculado = false;
 unsigned long tiempoActivacion = 0;
 unsigned long lastHeartbeat = 0;
 unsigned long lastOfflineSync = 0;
+unsigned long lastRfidHealthCheck = 0;
 unsigned long pairingCodeGeneratedAt = 0;
 
 String deviceId;
@@ -126,6 +127,7 @@ bool envioColaEnCurso = false;
 unsigned long ultimoEnvioCola = 0;
 
 void abrirCerradura();
+void recuperarLectorRFID(const char* motivo);
 void syncOfflineCredentials();
 void vaciarColaEventosOffline();
 void cargarColaEventosPersistida();
@@ -1326,6 +1328,36 @@ bool validarConAPI(const String& uid, bool& accessGranted, String& nombreUsuario
 }
 
 // ============================================================
+// RECUPERACIÓN DEL RC522
+// ============================================================
+// Un pulso de relé puede introducir ruido eléctrico. Si el lector queda
+// desincronizado, se fuerza un reset por RST y se reconfigura el MFRC522.
+// No se borra ultimoUidProcesado: una tarjeta que siga apoyada no se reprocesa.
+void recuperarLectorRFID(const char* motivo) {
+  Serial.printf("[RFID] Recuperando RC522: %s\\n", motivo);
+
+  pinMode(RFID_RST, OUTPUT);
+  digitalWrite(RFID_RST, LOW);
+  delay(5);
+  digitalWrite(RFID_RST, HIGH);
+  delay(50);
+
+  // Mantener los mismos pines SPI configurados en el arranque.
+  SPI.begin(RFID_SCK, RFID_MISO, RFID_MOSI, RFID_SS);
+  rfid.PCD_Init();
+  delay(5);
+
+  const byte version = rfid.PCD_ReadRegister(MFRC522::VersionReg);
+  Serial.printf("[RFID] RC522 VersionReg tras recuperación: 0x%02X\\n", version);
+
+  if (version == 0x00 || version == 0xFF) {
+    Serial.println("[RFID] ADVERTENCIA: RC522 no responde por SPI. Revisar 3V3, GND, RST y cableado.");
+  } else {
+    Serial.println("[RFID] RC522 listo para nuevas lecturas.");
+  }
+}
+
+// ============================================================
 // ACTUADOR (DOS RELES & INDICADORES)
 // ============================================================
 // Los módulos de relé son activos en LOW: HIGH apagado y LOW activado.
@@ -1355,6 +1387,9 @@ void cerrarCerradura() {
   digitalWrite(RELAY_2_PIN, LOW);
   delay(TIEMPO_PULSO);
   digitalWrite(RELAY_2_PIN, HIGH);
+
+  // Recuperar el lector tras el pulso de cierre, que es cuando aparece el bloqueo.
+  recuperarLectorRFID("después del pulso de cierre");
 
   digitalWrite(LED_GREEN_PIN, LOW);
   cerraduraAbierta = false;
@@ -1545,6 +1580,17 @@ void loop() {
   if (millis() - lastOfflineSync > 300000) {
     lastOfflineSync = millis();
     syncOfflineCredentials();
+  }
+
+  // Supervisar el chip sin generar mensajes constantes. 0x00/0xFF suele
+  // indicar que el RC522 dejó de responder en el bus SPI.
+  if (millis() - lastRfidHealthCheck >= 2500) {
+    lastRfidHealthCheck = millis();
+    const byte version = rfid.PCD_ReadRegister(MFRC522::VersionReg);
+    if (version == 0x00 || version == 0xFF) {
+      Serial.printf("[RFID] VersionReg anómalo: 0x%02X\\n", version);
+      recuperarLectorRFID("fallo detectado en comprobación SPI");
+    }
   }
 
   // WUPA despierta tarjetas tanto en estado IDLE como HALT. El flujo anterior

@@ -52,7 +52,7 @@ CREATE TABLE permisos (
   dias_semana SMALLINT[] NOT NULL DEFAULT '{1,2,3,4,5,6,7}', -- 1: Lunes, 7: Domingo
   fecha_limite TIMESTAMPTZ NOT NULL,
   activo BOOLEAN NOT NULL DEFAULT TRUE,
-  CONSTRAINT chk_rango_horas CHECK (hora_fin > hora_inicio)
+  CONSTRAINT chk_rango_horas CHECK (hora_inicio <> hora_fin)
 );
 
 -- 5. TABLA PARTICIONADA: logs_acceso

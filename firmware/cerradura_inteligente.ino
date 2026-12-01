@@ -128,7 +128,6 @@ void confirmarColaEventos(JsonArray eventIds);
 void encolarEventoOffline(const String& uid, const String& evento, const String& razon);
 void eliminarDeCacheLocal(const String& uid);
 void actualizarCacheLocal(const String& uid, bool permitido, const String& nombreUsuario = "");
-bool consultarCacheLocal(const String& uid, String& nombreUsuario);void actualizarCacheLocal(const String& uid, bool permitido, const String& nombreUsuario = "");
 bool consultarCacheLocal(const String& uid, String& nombreUsuario);
 
 // ============================================================

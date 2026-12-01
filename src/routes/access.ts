@@ -329,17 +329,42 @@ router.post('/batch-logs', async (req: Request, res: Response) => {
 
   let insertados = 0;
   for (const ev of events) {
-    const uidHex = ev.uid_hex || ev.uid || 'UNKNOWN';
+    const uidHex = String(ev.uid_hex || ev.uid || 'UNKNOWN').trim().toUpperCase();
     const evento = ev.evento || (ev.permitido ? 'OFFLINE_PERMITIDO' : 'OFFLINE_DENEGADO');
     const razon = ev.razon || 'Validado en caché local NVS';
     const ts = ev.timestamp ? new Date(ev.timestamp) : new Date();
 
-    safeInsertLog(device_id, uidHex, evento, razon, null, ts);
+    let usuarioId: string | null = null;
+    let nombre: string | null = null;
+    let apellido: string | null = null;
+
+    try {
+      const credential = await pool.query(
+        `SELECT c.usuario_id, u.nombre, u.apellido
+         FROM credenciales c
+         JOIN usuarios u ON u.id = c.usuario_id
+         WHERE UPPER(c.uid_hex) = UPPER($1)
+         LIMIT 1`,
+        [uidHex]
+      );
+      if (credential.rows.length > 0) {
+        usuarioId = credential.rows[0].usuario_id;
+        nombre = credential.rows[0].nombre;
+        apellido = credential.rows[0].apellido;
+      }
+    } catch (lookupErr: any) {
+      console.warn('[ACCESS] No se pudo resolver el titular del evento offline:', lookupErr.message);
+    }
+
+    safeInsertLog(device_id, uidHex, evento, razon, usuarioId, ts);
     insertados++;
 
     broadcastToWeb('access_event', {
       device_id,
       uid_hex: uidHex,
+      usuario_id: usuarioId,
+      nombre,
+      apellido,
       evento,
       razon,
       timestamp: ts,

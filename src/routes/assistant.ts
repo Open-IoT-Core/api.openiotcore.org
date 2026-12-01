@@ -270,7 +270,7 @@ router.post('/chat', async (req: Request, res: Response) => {
     res.flushHeaders?.();
 
     const sendEvent = (event: string, data: any) => {
-      if (!res.writableEnded) {
+      if (!res.writableEnded && !res.destroyed) {
         res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
       }
     };
@@ -339,7 +339,7 @@ router.post('/chat', async (req: Request, res: Response) => {
     // Si el streaming ya comenzó, se informa el error por SSE en vez de intentar
     // cambiar el status HTTP y provocar ERR_HTTP_HEADERS_SENT.
     if (res.headersSent) {
-      if (!res.writableEnded) {
+      if (!res.writableEnded && !res.destroyed) {
         res.write(`event: error\ndata: ${JSON.stringify({ error: message })}\n\n`);
         res.end();
       }

@@ -6,10 +6,6 @@ const router = Router();
 
 /**
  * POST /api/v1/access/announce-pairing
- * Endpoint público llamado por la ESP32 al conectarse para anunciar su código temporal.
- */
-/**
- * POST /api/v1/access/announce-pairing
  * El ESP32 anuncia una identidad estable (device_id derivado de su MAC)
  * y un código temporal de un solo uso. Nunca se cambia el propietario si
  * el dispositivo ya está reclamado.

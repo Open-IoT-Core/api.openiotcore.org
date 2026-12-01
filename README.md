@@ -3,6 +3,8 @@
 API del Sistema de Control de Acceso Físico Inteligente. Pensada para vivir en
 `https://api.openiotcore.org`.
 
+La planificación de sprints, puntos, tareas y Definition of Done está en [`docs/planificacion-scrum.md`](docs/planificacion-scrum.md).
+
 ## Puesta en marcha (local, con Docker)
 
 ```bash

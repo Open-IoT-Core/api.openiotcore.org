@@ -105,11 +105,12 @@ router.post('/chat', async (req: Request, res: Response) => {
            COUNT(*) FILTER (WHERE l.evento IN ('PERMITIDO', 'OFFLINE_PERMITIDO'))::int AS accesos_permitidos,
            COUNT(*) FILTER (WHERE l.evento IN ('DENEGADO', 'OFFLINE_DENEGADO'))::int AS accesos_denegados,
            COUNT(*) FILTER (WHERE l.evento = 'ALERTA_INTRUSION')::int AS alertas,
-           COUNT(DISTINCT l.usuario_id)::int AS personas_identificadas,
+           COUNT(DISTINCT COALESCE(l.usuario_id, cr.usuario_id))::int AS personas_identificadas,
            MIN(l.timestamp) AS primer_evento,
            MAX(l.timestamp) AS ultimo_evento
          FROM logs_acceso l
          JOIN dispositivos_cerradura d ON d.id = l.dispositivo_id
+         LEFT JOIN credenciales cr ON UPPER(cr.uid_hex) = UPPER(l.uid_leido)
          WHERE ${PERIOD_FILTER}`,
         [userId]
       ),
@@ -133,7 +134,8 @@ router.post('/chat', async (req: Request, res: Response) => {
            MAX(l.timestamp) AS ultimo_acceso
          FROM logs_acceso l
          JOIN dispositivos_cerradura d ON d.id = l.dispositivo_id
-         JOIN usuarios u ON u.id = l.usuario_id
+         LEFT JOIN credenciales cr ON UPPER(cr.uid_hex) = UPPER(l.uid_leido)
+         JOIN usuarios u ON u.id = COALESCE(l.usuario_id, cr.usuario_id)
          WHERE ${PERIOD_FILTER}
            AND l.evento IN ('PERMITIDO', 'OFFLINE_PERMITIDO')
          GROUP BY u.id, u.nombre, u.apellido
@@ -190,7 +192,8 @@ router.post('/chat', async (req: Request, res: Response) => {
            l.razon
          FROM logs_acceso l
          JOIN dispositivos_cerradura d ON d.id = l.dispositivo_id
-         LEFT JOIN usuarios u ON u.id = l.usuario_id
+         LEFT JOIN credenciales cr ON UPPER(cr.uid_hex) = UPPER(l.uid_leido)
+         LEFT JOIN usuarios u ON u.id = COALESCE(l.usuario_id, cr.usuario_id)
          WHERE ${PERIOD_FILTER}
          ORDER BY l.timestamp DESC
          LIMIT 30`,

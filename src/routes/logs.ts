@@ -75,7 +75,7 @@ router.get('/export', async (req: Request, res: Response) => {
       params
     );
 
-    const encabezados = ['fecha_hora', 'dispositivo_id', 'ubicacion', 'uid_leido', 'nombre', 'apellido', 'evento', 'razon'];
+    const encabezados = ['fecha_hora', 'dispositivo_id', 'nombre_puerta', 'ubicacion', 'uid_leido', 'nombre', 'apellido', 'evento', 'razon'];
     const escaparCsv = (valor: any) => {
       if (valor === null || valor === undefined) return '';
       const texto = String(valor).replace(/"/g, '""');
@@ -83,7 +83,7 @@ router.get('/export', async (req: Request, res: Response) => {
     };
 
     const filas = result.rows.map((r: any) =>
-      [r.timestamp ? r.timestamp.toISOString() : '', r.dispositivo_id, r.ubicacion, r.uid_leido, r.nombre, r.apellido, r.evento, r.razon]
+      [r.timestamp ? r.timestamp.toISOString() : '', r.dispositivo_id, r.dispositivo_nombre, r.ubicacion, r.uid_leido, r.nombre, r.apellido, r.evento, r.razon]
         .map(escaparCsv)
         .join(',')
     );

@@ -4,6 +4,7 @@ import { Strategy as JwtStrategy, ExtractJwt } from 'passport-jwt';
 import bcrypt from 'bcryptjs';
 import pool from './db';
 import { UserPayload, UserRow } from '../types';
+import { ensureBootstrapAdmin } from '../utils/adminBootstrap';
 
 export function configurePassport(): void {
   // Configurar Estrategia Local (Correo + Contraseña)
@@ -39,6 +40,11 @@ export function configurePassport(): void {
           if (!claveValida) {
             return done(null, false, { message: 'Credenciales inválidas' });
           }
+
+          // Si aún no existe ADMIN, solo la primera cuenta activa con contraseña
+          // puede convertirse en administradora durante el inicio de sesión.
+          const bootstrapRole = await ensureBootstrapAdmin(usuario.id);
+          if (bootstrapRole) usuario.rol = bootstrapRole;
 
           const userPayload: UserPayload = {
             id: usuario.id,

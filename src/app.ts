@@ -18,6 +18,7 @@ import devicesRoutes from './routes/devices';
 import permissionsRoutes from './routes/permissions';
 import logsRoutes from './routes/logs';
 import dashboardRoutes from './routes/dashboard';
+import assistantRoutes from './routes/assistant';
 
 const app = express();
 const server = http.createServer(app);
@@ -60,6 +61,7 @@ app.use('/api/v1/permissions', permissionsRoutes);
 app.use('/api/v1/logs', logsRoutes);
 app.use('/api/v1/access/logs', logsRoutes);
 app.use('/api/v1/dashboard', dashboardRoutes);
+app.use('/api/v1/assistant', assistantRoutes);
 
 app.use((req: Request, res: Response) => {
   res.status(404).json({ error: 'Ruta no encontrada' });

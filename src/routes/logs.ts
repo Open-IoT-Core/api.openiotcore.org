@@ -39,7 +39,8 @@ router.get('/', async (req: Request, res: Response) => {
               u.nombre, u.apellido, l.evento, l.razon
        FROM logs_acceso l
        LEFT JOIN dispositivos_cerradura d ON d.id = l.dispositivo_id
-       LEFT JOIN usuarios u ON u.id = l.usuario_id
+       LEFT JOIN credenciales cr ON UPPER(cr.uid_hex) = UPPER(l.uid_leido)
+       LEFT JOIN usuarios u ON u.id = COALESCE(l.usuario_id, cr.usuario_id)
        ${where}
        ORDER BY l.timestamp DESC
        LIMIT ${limite} OFFSET ${offset}`,
@@ -68,7 +69,8 @@ router.get('/export', async (req: Request, res: Response) => {
               u.nombre, u.apellido, l.evento, l.razon
        FROM logs_acceso l
        LEFT JOIN dispositivos_cerradura d ON d.id = l.dispositivo_id
-       LEFT JOIN usuarios u ON u.id = l.usuario_id
+       LEFT JOIN credenciales cr ON UPPER(cr.uid_hex) = UPPER(l.uid_leido)
+       LEFT JOIN usuarios u ON u.id = COALESCE(l.usuario_id, cr.usuario_id)
        ${where}
        ORDER BY l.timestamp DESC
        LIMIT 10000`,

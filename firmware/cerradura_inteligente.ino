@@ -1334,7 +1334,7 @@ bool validarConAPI(const String& uid, bool& accessGranted, String& nombreUsuario
 // desincronizado, se fuerza un reset por RST y se reconfigura el MFRC522.
 // No se borra ultimoUidProcesado: una tarjeta que siga apoyada no se reprocesa.
 void recuperarLectorRFID(const char* motivo) {
-  Serial.printf("[RFID] Recuperando RC522: %s\\n", motivo);
+  Serial.printf("[RFID] Recuperando RC522: %s\n", motivo);
 
   pinMode(RFID_RST, OUTPUT);
   digitalWrite(RFID_RST, LOW);
@@ -1348,7 +1348,7 @@ void recuperarLectorRFID(const char* motivo) {
   delay(5);
 
   const byte version = rfid.PCD_ReadRegister(MFRC522::VersionReg);
-  Serial.printf("[RFID] RC522 VersionReg tras recuperación: 0x%02X\\n", version);
+  Serial.printf("[RFID] RC522 VersionReg tras recuperación: 0x%02X\n", version);
 
   if (version == 0x00 || version == 0xFF) {
     Serial.println("[RFID] ADVERTENCIA: RC522 no responde por SPI. Revisar 3V3, GND, RST y cableado.");
@@ -1588,7 +1588,7 @@ void loop() {
     lastRfidHealthCheck = millis();
     const byte version = rfid.PCD_ReadRegister(MFRC522::VersionReg);
     if (version == 0x00 || version == 0xFF) {
-      Serial.printf("[RFID] VersionReg anómalo: 0x%02X\\n", version);
+      Serial.printf("[RFID] VersionReg anómalo: 0x%02X\n", version);
       recuperarLectorRFID("fallo detectado en comprobación SPI");
     }
   }

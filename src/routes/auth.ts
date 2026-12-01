@@ -39,7 +39,7 @@ router.post('/register', authLimiter, async (req: Request, res: Response) => {
     return;
   }
 
-  if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(correo)) {
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo)) {
     res.status(400).json({ error: 'Ingresa un correo electrónico válido' });
     return;
   }

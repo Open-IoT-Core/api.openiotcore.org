@@ -153,7 +153,7 @@ router.get('/my-devices', requireAuth, async (req: Request, res: Response) => {
   const userId = req.usuario?.id;
   try {
     const result = await pool.query(
-      `SELECT DISTINCT d.id, d.ubicacion, d.zona_piso, d.direccion_ip, d.mac_address,
+      `SELECT DISTINCT d.id, d.nombre, d.ubicacion, d.zona_piso, d.direccion_ip, d.mac_address,
                d.estado_conexion, d.ultimo_heartbeat, d.propietario_id, ${SQL_ESTADO_EFECTIVO}
        FROM dispositivos_cerradura d
        LEFT JOIN permisos p ON p.dispositivo_id = d.id AND p.usuario_id = $1 AND p.activo = TRUE

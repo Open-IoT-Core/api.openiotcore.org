@@ -1,4 +1,5 @@
 import { Server as HttpServer } from 'http';
+import { randomUUID } from 'crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import jwt from 'jsonwebtoken';
 import pool from '../config/db';
@@ -81,7 +82,8 @@ export function initWebSocketServer(server: HttpServer): WebSocketServer {
         event: 'connected',
         type: 'device',
         deviceId,
-        server_time: new Date().toISOString()
+        server_time: new Date().toISOString(),
+        server_time_epoch: Math.floor(Date.now() / 1000)
       }));
 
       // Comprobar si hubo cambios pendientes mientras estuvo desconectado
@@ -129,14 +131,45 @@ export function initWebSocketServer(server: HttpServer): WebSocketServer {
             return;
           }
 
-          // Lote de eventos de acceso acumulados offline
+          // Lote persistente de eventos. El ACK solo se envía después del COMMIT.
           if (msg.event === 'offline_events_batch' && Array.isArray(msg.events)) {
-            await procesarLoteEventosOffline(deviceId, msg.events);
-            ws.send(JSON.stringify({
-              event: 'offline_events_ack',
-              processed: msg.events.length,
-              timestamp: new Date().toISOString()
-            }));
+            const eventIds = await procesarLoteEventosOffline(deviceId, msg.events);
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({
+                event: 'offline_events_ack',
+                processed: eventIds.length,
+                event_ids: eventIds,
+                timestamp: new Date().toISOString()
+              }));
+            }
+            return;
+          }
+
+          // Compatibilidad con firmware anterior: registra el evento individual que
+          // antes se enviaba como access_event y que el backend no estaba persistiendo.
+          if (msg.event === 'access_event' && msg.data) {
+            const data = msg.data;
+            const legacyEvent = String(data.evento || '').toUpperCase();
+            const mappedEvent = legacyEvent === 'ACCESO_PERMITIDO'
+              ? 'PERMITIDO'
+              : legacyEvent === 'ACCESO_DENEGADO'
+                ? 'DENEGADO'
+                : legacyEvent;
+            const eventIds = await procesarLoteEventosOffline(deviceId, [{
+              event_id: data.event_id || 'legacy-' + randomUUID(),
+              uid_hex: data.uid_hex,
+              evento: mappedEvent,
+              razon: data.razon || 'Validado en caché local NVS',
+              timestamp_epoch: Math.floor(Date.now() / 1000)
+            }]);
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({
+                event: 'offline_events_ack',
+                processed: eventIds.length,
+                event_ids: eventIds,
+                timestamp: new Date().toISOString()
+              }));
+            }
             return;
           }
 
@@ -179,28 +212,70 @@ export function initWebSocketServer(server: HttpServer): WebSocketServer {
 /**
  * Procesa un lote de eventos que ocurrieron offline mientras la cerradura no tenía red
  */
-async function procesarLoteEventosOffline(deviceId: string, events: any[]): Promise<void> {
-  if (!events || events.length === 0) return;
+async function procesarLoteEventosOffline(deviceId: string, events: any[]): Promise<string[]> {
+  if (!events || events.length === 0) return [];
+  if (events.length > 64) throw new Error('El lote supera el máximo de 64 eventos.');
 
-  for (const ev of events) {
-    const uidHex = String(ev.uid_hex || ev.uid || 'UNKNOWN').trim().toUpperCase();
-    const evento = ev.evento || (ev.permitido ? 'OFFLINE_PERMITIDO' : 'OFFLINE_DENEGADO');
-    const razon = ev.razon || 'Validado en memoria segura NVS';
-    const ts = ev.timestamp ? new Date(ev.timestamp) : new Date();
+  const client = await pool.connect();
+  const acceptedEventIds: string[] = [];
+  const webEvents: any[] = [];
 
-    // Los eventos NVS solo traen el UID. Recuperamos su titular desde la credencial
-    // registrada para que la auditoría no confunda un log offline con una tarjeta desconocida.
-    let usuarioId: string | null = null;
-    let nombre: string | null = null;
-    let apellido: string | null = null;
+  try {
+    await client.query('BEGIN');
 
-    try {
-      const credential = await pool.query(
-        `SELECT c.usuario_id, u.nombre, u.apellido
+    for (const ev of events) {
+      const eventId = String(ev.event_id || ('legacy-' + randomUUID())).trim();
+      if (!eventId || eventId.length > 80) {
+        throw new Error('Identificador de evento inválido.');
+      }
+
+      // Este recibo vuelve idempotente el envío: si se pierde el ACK, el retry
+      // reconoce el evento ya guardado y no duplica su fila en logs_acceso.
+      const receipt = await client.query(
+        \`INSERT INTO offline_event_receipts (event_id, dispositivo_id)
+         VALUES ($1, $2)
+         ON CONFLICT (event_id) DO NOTHING
+         RETURNING event_id\`,
+        [eventId, deviceId]
+      );
+
+      if (receipt.rowCount === 0) {
+        acceptedEventIds.push(eventId);
+        continue;
+      }
+
+      const uidHex = String(ev.uid_hex || ev.uid || 'UNKNOWN').trim().toUpperCase();
+      const rawEvent = String(ev.evento || (ev.permitido ? 'OFFLINE_PERMITIDO' : 'OFFLINE_DENEGADO')).toUpperCase();
+      const eventMap: Record<string, string> = {
+        'ACCESO_PERMITIDO': 'PERMITIDO',
+        'ACCESO_DENEGADO': 'DENEGADO',
+      };
+      const evento = eventMap[rawEvent] || rawEvent;
+
+      if (!['PERMITIDO', 'DENEGADO', 'OFFLINE_PERMITIDO', 'OFFLINE_DENEGADO'].includes(evento)) {
+        throw new Error('Tipo de evento no permitido: ' + evento);
+      }
+
+      const razon = String(ev.razon || 'Validado en memoria segura NVS').slice(0, 100);
+      let timestamp = new Date();
+      const epoch = Number(ev.timestamp_epoch || 0);
+      if (Number.isFinite(epoch) && epoch > 1700000000) {
+        timestamp = new Date(epoch * 1000);
+      } else if (typeof ev.timestamp === 'string') {
+        const parsedTimestamp = new Date(ev.timestamp);
+        if (!Number.isNaN(parsedTimestamp.getTime())) timestamp = parsedTimestamp;
+      }
+
+      let usuarioId: string | null = null;
+      let nombre: string | null = null;
+      let apellido: string | null = null;
+
+      const credential = await client.query(
+        \`SELECT c.usuario_id, u.nombre, u.apellido
          FROM credenciales c
          JOIN usuarios u ON u.id = c.usuario_id
          WHERE UPPER(c.uid_hex) = UPPER($1)
-         LIMIT 1`,
+         LIMIT 1\`,
         [uidHex]
       );
 
@@ -209,34 +284,45 @@ async function procesarLoteEventosOffline(deviceId: string, events: any[]): Prom
         nombre = credential.rows[0].nombre;
         apellido = credential.rows[0].apellido;
       }
-    } catch (lookupErr: any) {
-      console.warn('[OFFLINE-SYNC] No se pudo resolver el titular del UID:', lookupErr.message);
-    }
 
-    try {
-      await pool.query(
-        `INSERT INTO logs_acceso (dispositivo_id, uid_leido, usuario_id, evento, razon, timestamp)
-         VALUES ($1, $2, $3, $4, $5, $6)`,
-        [deviceId, uidHex, usuarioId, evento, razon, ts]
+      await client.query(
+        \`INSERT INTO logs_acceso (dispositivo_id, uid_leido, usuario_id, evento, razon, timestamp)
+         VALUES ($1, $2, $3, $4, $5, $6)\`,
+        [deviceId, uidHex, usuarioId, evento, razon, timestamp]
       );
-    } catch (err: any) {
-      console.warn('[OFFLINE-SYNC] Advertencia al guardar evento en logs_acceso:', err.message);
+
+      acceptedEventIds.push(eventId);
+      webEvents.push({
+        device_id: deviceId,
+        event_id: eventId,
+        uid_hex: uidHex,
+        usuario_id: usuarioId,
+        nombre,
+        apellido,
+        evento,
+        razon,
+        timestamp,
+        origen: 'OFFLINE_BATCH'
+      });
     }
 
-    // Notificar a clientes web en tiempo real
-    broadcastToWeb('access_event', {
-      device_id: deviceId,
-      uid_hex: uidHex,
-      usuario_id: usuarioId,
-      nombre,
-      apellido,
-      evento,
-      razon,
-      timestamp: ts,
-      origen: 'OFFLINE_BATCH'
-    });
+    await client.query('COMMIT');
+
+    // El panel recibe los eventos solo después de que sus logs quedaron confirmados.
+    for (const event of webEvents) {
+      broadcastToWeb('access_event', event);
+    }
+
+    console.log(\`[OFFLINE-SYNC] Confirmados \${acceptedEventIds.length} eventos de \${deviceId}\`);
+    return acceptedEventIds;
+  } catch (err) {
+    try { await client.query('ROLLBACK'); } catch (rollbackErr) {
+      console.error('[OFFLINE-SYNC] Error al revertir lote:', rollbackErr);
+    }
+    throw err;
+  } finally {
+    client.release();
   }
-  console.log(`[OFFLINE-SYNC] Se procesaron ${events.length} registros offline de ${deviceId}`);
 }
 
 /**

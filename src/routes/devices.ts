@@ -17,136 +17,85 @@ const SQL_ESTADO_EFECTIVO = `
 `;
 
 /**
- * POST /api/v1/devices/announce-pairing
- * Llamado por el ESP32 al encenderse o regenerar su código de 8 dígitos.
- * Body: { device_id: string, pairing_code: string, mac_address?: string }
- */
-router.post('/announce-pairing', async (req: Request, res: Response) => {
-  const { device_id, pairing_code, mac_address } = req.body;
-
-  if (!device_id || !pairing_code) {
-    res.status(400).json({ error: 'device_id y pairing_code son obligatorios' });
-    return;
-  }
-
-  try {
-    const expiraEn = new Date(Date.now() + 60 * 60 * 1000); // 1 hora de vigencia
-
-    await pool.query(
-      `INSERT INTO dispositivos_cerradura (id, ubicacion, mac_address, estado_conexion, ultimo_heartbeat, direccion_ip, codigo_vinculacion, codigo_expira_en)
-       VALUES ($1, 'Pendiente de vinculación', $3, 'ONLINE', CURRENT_TIMESTAMP, $4, $2, $5)
-       ON CONFLICT (id) DO UPDATE SET
-         codigo_vinculacion = CASE WHEN dispositivos_cerradura.propietario_id IS NULL THEN EXCLUDED.codigo_vinculacion ELSE dispositivos_cerradura.codigo_vinculacion END,
-         codigo_expira_en = CASE WHEN dispositivos_cerradura.propietario_id IS NULL THEN EXCLUDED.codigo_expira_en ELSE dispositivos_cerradura.codigo_expira_en END,
-         estado_conexion = 'ONLINE',
-         ultimo_heartbeat = CURRENT_TIMESTAMP,
-         direccion_ip = COALESCE($4, dispositivos_cerradura.direccion_ip)`,
-      [device_id, pairing_code, mac_address || null, req.ip, expiraEn]
-    );
-
-    res.json({
-      ok: true,
-      mensaje: 'Código de vinculación registrado (vigente por 1 hora)',
-      device_id,
-      pairing_code,
-      expira_en: expiraEn,
-    });
-  } catch (err) {
-    console.error('[DEVICES] Error registrando código de vinculación:', err);
-    res.status(500).json({ error: 'Error interno al registrar código de vinculación' });
-  }
-});
-
-/**
- * GET /api/v1/devices/check-pairing/:id
- * Consultado por la ESP32 para verificar si un usuario ya ingresó el código en el Dashboard.
- */
-router.get('/check-pairing/:id', async (req: Request, res: Response) => {
-  const deviceId = req.params.id as string;
-  try {
-    const result = await pool.query(
-      `SELECT propietario_id, codigo_expira_en FROM dispositivos_cerradura WHERE id = $1`,
-      [deviceId]
-    );
-
-    if (result.rows.length === 0) {
-      res.status(404).json({ error: 'Dispositivo no registrado' });
-      return;
-    }
-
-    const row = result.rows[0];
-    const estaVinculado = !!row.propietario_id;
-
-    res.json({
-      device_id: deviceId,
-      vinculado: estaVinculado,
-      propietario_id: row.propietario_id,
-    });
-  } catch (err) {
-    res.status(500).json({ error: 'Error consultando estado de vinculación' });
-  }
-});
-
-/**
  * POST /api/v1/devices/claim-by-code
- * Llamado por el Usuario en la Web/API para vincular una cerradura usando el código de 8 dígitos de la pantalla.
- * Body: { pairing_code: string }
+ * Reclama una puerta con código temporal y permite asignarle un nombre legible.
+ * Body: { pairing_code: string, nombre: string }
  */
 router.post('/claim-by-code', requireAuth, async (req: Request, res: Response) => {
-  const { pairing_code } = req.body;
+  const pairingCode = String(req.body.pairing_code || '').trim().toUpperCase();
+  const nombre = String(req.body.nombre || '').trim();
   const userId = req.usuario?.id;
 
-  if (!pairing_code) {
-    res.status(400).json({ error: 'pairing_code es obligatorio' });
+  if (!pairingCode) {
+    res.status(400).json({ error: 'El código de vinculación es obligatorio' });
+    return;
+  }
+  if (!nombre || nombre.length < 2 || nombre.length > 100) {
+    res.status(400).json({ error: 'El nombre de la puerta debe tener entre 2 y 100 caracteres' });
+    return;
+  }
+  if (!userId) {
+    res.status(401).json({ error: 'Sesión no válida' });
     return;
   }
 
   const client = await pool.connect();
+  let transactionOpen = false;
   try {
     await client.query('BEGIN');
+    transactionOpen = true;
 
+    // Bloqueo de fila: solo una sesión puede reclamar este código.
     const devCheck = await client.query(
-      `SELECT id, propietario_id, codigo_expira_en FROM dispositivos_cerradura
-       WHERE UPPER(codigo_vinculacion) = UPPER($1)`,
-      [pairing_code.trim()]
+      `SELECT id, propietario_id, codigo_expira_en
+       FROM dispositivos_cerradura
+       WHERE UPPER(codigo_vinculacion) = $1
+       FOR UPDATE`,
+      [pairingCode]
     );
 
     if (devCheck.rows.length === 0) {
-      res.status(400).json({ error: 'El código de vinculación es inválido' });
       await client.query('ROLLBACK');
+      transactionOpen = false;
+      res.status(404).json({ error: 'Código inválido, ya utilizado o no anunciado por la puerta' });
       return;
     }
 
     const device = devCheck.rows[0];
-
     if (device.propietario_id) {
-      res.status(409).json({ error: 'Esta cerradura ya se encuentra vinculada a otra cuenta' });
       await client.query('ROLLBACK');
+      transactionOpen = false;
+      res.status(409).json({ error: 'Esta puerta ya está vinculada a una cuenta' });
       return;
     }
 
-    if (device.codigo_expira_en && new Date(device.codigo_expira_en) < new Date()) {
-      res.status(400).json({ error: 'El código de vinculación ha expirado. Genera uno nuevo en la cerradura.' });
+    if (!device.codigo_expira_en || new Date(device.codigo_expira_en).getTime() <= Date.now()) {
       await client.query('ROLLBACK');
+      transactionOpen = false;
+      res.status(410).json({ error: 'El código ha expirado. Reinicia o solicita un nuevo código en la puerta.' });
       return;
     }
 
-    // Asignar propietario y limpiar código de vinculación
     const updateRes = await client.query(
-      `UPDATE dispositivos_cerradura SET
-         propietario_id = $1,
-         ubicacion = COALESCE(NULLIF(ubicacion, 'Pendiente de vinculación'), 'Mi Cerradura Inteligente'),
-         codigo_vinculacion = NULL,
-         codigo_expira_en = NULL
-       WHERE id = $2
-       RETURNING id, ubicacion, zona_piso, direccion_ip, mac_address, estado_conexion, propietario_id`,
-      [userId, device.id]
+      `UPDATE dispositivos_cerradura
+       SET propietario_id = $1,
+           nombre = $2,
+           codigo_vinculacion = NULL,
+           codigo_expira_en = NULL
+       WHERE id = $3 AND propietario_id IS NULL
+       RETURNING id, nombre, ubicacion, zona_piso, direccion_ip, mac_address, estado_conexion, propietario_id`,
+      [userId, nombre, device.id]
     );
 
-    // Crear permiso automático 24/7 de 10 años para el propietario
+    if (updateRes.rowCount !== 1) {
+      await client.query('ROLLBACK');
+      transactionOpen = false;
+      res.status(409).json({ error: 'La puerta ya fue vinculada por otra sesión. Actualiza e inténtalo de nuevo.' });
+      return;
+    }
+
     const fechaLimite = new Date();
     fechaLimite.setFullYear(fechaLimite.getFullYear() + 10);
-
     await client.query(
       `INSERT INTO permisos (usuario_id, dispositivo_id, hora_inicio, hora_fin, dias_semana, fecha_limite, activo)
        VALUES ($1, $2, '00:00:00', '23:59:59', '{1,2,3,4,5,6,7}', $3, TRUE)
@@ -155,34 +104,45 @@ router.post('/claim-by-code', requireAuth, async (req: Request, res: Response) =
     );
 
     await client.query('COMMIT');
+    transactionOpen = false;
 
-    if (userId) {
+    // La auditoría no debe convertir una vinculación ya confirmada en un falso HTTP 500.
+    try {
       await registrarAuditoria({
         adminId: userId,
         accion: 'VINCULAR_DISPOSITIVO_POR_CODIGO',
-        payload: { dispositivo_id: device.id, codigo: pairing_code },
+        payload: { dispositivo_id: device.id, nombre },
         ip: req.ip,
       });
+    } catch (auditErr) {
+      console.error('[DEVICES] No se pudo registrar auditoría de vinculación:', auditErr);
     }
 
-    // Notificar al ESP32 y clientes Web vía WebSockets que la vinculación fue exitosa
     sendToDevice(device.id, {
       event: 'paired',
-      mensaje: '¡Dispositivo vinculado exitosamente!',
+      mensaje: '¡Puerta vinculada exitosamente!',
       propietario_id: userId,
+      nombre,
     });
-
-    broadcastToWeb('device_registered', { deviceId: device.id, propietario_id: userId });
+    broadcastToWeb('device_registered', {
+      deviceId: device.id,
+      propietario_id: userId,
+      nombre,
+    });
 
     res.json({
       ok: true,
-      mensaje: '¡Cerradura vinculada exitosamente a tu cuenta!',
+      mensaje: '¡Puerta vinculada exitosamente a tu cuenta!',
       dispositivo: updateRes.rows[0],
     });
   } catch (err) {
-    await client.query('ROLLBACK');
+    if (transactionOpen) {
+      try { await client.query('ROLLBACK'); } catch (rollbackErr) {
+        console.error('[DEVICES] Error revirtiendo vinculación:', rollbackErr);
+      }
+    }
     console.error('[DEVICES] Error en claim-by-code:', err);
-    res.status(500).json({ error: 'Error al procesar la vinculación' });
+    res.status(500).json({ error: 'Error interno al vincular la puerta' });
   } finally {
     client.release();
   }
@@ -219,7 +179,7 @@ router.get('/my-devices', requireAuth, async (req: Request, res: Response) => {
  * POST /api/v1/devices/register
  */
 router.post('/register', requireAuth, async (req: Request, res: Response) => {
-  const { id, ubicacion, zona_piso, direccion_ip, mac_address, clave_secreta } = req.body;
+  const { id, nombre, ubicacion, zona_piso, direccion_ip, mac_address, clave_secreta } = req.body;
   const userId = req.usuario?.id;
 
   if (!id || !ubicacion || !zona_piso || !direccion_ip || !mac_address) {
@@ -236,10 +196,10 @@ router.post('/register', requireAuth, async (req: Request, res: Response) => {
 
     const devResult = await client.query(
       `INSERT INTO dispositivos_cerradura
-         (id, ubicacion, zona_piso, direccion_ip, mac_address, clave_secreta_hash, propietario_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
-       RETURNING id, ubicacion, zona_piso, direccion_ip, mac_address, estado_conexion, propietario_id`,
-      [id, ubicacion, zona_piso, direccion_ip, mac_address, claveHash, userId]
+         (id, nombre, ubicacion, zona_piso, direccion_ip, mac_address, clave_secreta_hash, propietario_id)
+       VALUES ($1, COALESCE(NULLIF($2, ''), 'Puerta sin nombre'), $3, $4, $5, $6, $7, $8)
+       RETURNING id, nombre, ubicacion, zona_piso, direccion_ip, mac_address, estado_conexion, propietario_id`,
+      [id, nombre || '', ubicacion, zona_piso, direccion_ip, mac_address, claveHash, userId]
     );
 
     const fechaLimite = new Date();
@@ -290,7 +250,7 @@ router.post('/:id/verify', requireAuth, async (req: Request, res: Response) => {
   const deviceId = req.params.id as string;
   try {
     const result = await pool.query(
-      `SELECT id, ubicacion, zona_piso, direccion_ip, mac_address,
+      `SELECT id, nombre, ubicacion, zona_piso, direccion_ip, mac_address,
               estado_conexion, ultimo_heartbeat, propietario_id, ${SQL_ESTADO_EFECTIVO}
        FROM dispositivos_cerradura WHERE id = $1`,
       [deviceId]
@@ -366,7 +326,7 @@ router.post('/:id/unlock', requireAuth, async (req: Request, res: Response) => {
 router.get('/', requireAuth, async (req: Request, res: Response) => {
   try {
     const result = await pool.query(
-      `SELECT id, ubicacion, zona_piso, direccion_ip, mac_address,
+      `SELECT id, nombre, ubicacion, zona_piso, direccion_ip, mac_address,
               estado_conexion, ultimo_heartbeat, propietario_id, ${SQL_ESTADO_EFECTIVO}
        FROM dispositivos_cerradura ORDER BY ubicacion`
     );
@@ -381,7 +341,7 @@ router.get('/', requireAuth, async (req: Request, res: Response) => {
 router.get('/:id', requireAuth, async (req: Request, res: Response) => {
   try {
     const result = await pool.query(
-      `SELECT id, ubicacion, zona_piso, direccion_ip, mac_address,
+      `SELECT id, nombre, ubicacion, zona_piso, direccion_ip, mac_address,
               estado_conexion, ultimo_heartbeat, propietario_id, ${SQL_ESTADO_EFECTIVO}
        FROM dispositivos_cerradura WHERE id = $1`,
       [req.params.id]
@@ -398,7 +358,7 @@ router.get('/:id', requireAuth, async (req: Request, res: Response) => {
 
 // POST /api/v1/devices (Admin)
 router.post('/', requireAuth, requireRole('ADMIN'), async (req: Request, res: Response) => {
-  const { id, ubicacion, zona_piso, direccion_ip, mac_address } = req.body;
+  const { id, nombre, ubicacion, zona_piso, direccion_ip, mac_address } = req.body;
 
   if (!id || !ubicacion || !zona_piso || !direccion_ip || !mac_address) {
     res.status(400).json({ error: 'id, ubicacion, zona_piso, direccion_ip y mac_address son obligatorios' });
@@ -410,10 +370,10 @@ router.post('/', requireAuth, requireRole('ADMIN'), async (req: Request, res: Re
     const claveHash = await bcrypt.hash(claveSecreta, 10);
 
     const result = await pool.query(
-      `INSERT INTO dispositivos_cerradura (id, ubicacion, zona_piso, direccion_ip, mac_address, clave_secreta_hash)
-       VALUES ($1, $2, $3, $4, $5, $6)
-       RETURNING id, ubicacion, zona_piso, direccion_ip, mac_address, estado_conexion`,
-      [id, ubicacion, zona_piso, direccion_ip, mac_address, claveHash]
+      `INSERT INTO dispositivos_cerradura (id, nombre, ubicacion, zona_piso, direccion_ip, mac_address, clave_secreta_hash)
+       VALUES ($1, COALESCE(NULLIF($2, ''), 'Puerta sin nombre'), $3, $4, $5, $6, $7)
+       RETURNING id, nombre, ubicacion, zona_piso, direccion_ip, mac_address, estado_conexion`,
+      [id, nombre || '', ubicacion, zona_piso, direccion_ip, mac_address, claveHash]
     );
 
     if (req.usuario) {
@@ -442,7 +402,7 @@ router.post('/', requireAuth, requireRole('ADMIN'), async (req: Request, res: Re
 
 // PUT /api/v1/devices/:id
 router.put('/:id', requireAuth, async (req: Request, res: Response) => {
-  const { ubicacion, zona_piso, direccion_ip, estado_conexion } = req.body;
+  const { nombre, ubicacion, zona_piso, direccion_ip, estado_conexion } = req.body;
   const userId = req.usuario?.id;
 
   try {
@@ -459,13 +419,14 @@ router.put('/:id', requireAuth, async (req: Request, res: Response) => {
 
     const result = await pool.query(
       `UPDATE dispositivos_cerradura SET
-         ubicacion = COALESCE($1, ubicacion),
-         zona_piso = COALESCE($2, zona_piso),
-         direccion_ip = COALESCE($3, direccion_ip),
-         estado_conexion = COALESCE($4, estado_conexion)
-       WHERE id = $5
-       RETURNING id, ubicacion, zona_piso, direccion_ip, mac_address, estado_conexion`,
-      [ubicacion, zona_piso, direccion_ip, estado_conexion, req.params.id]
+         nombre = COALESCE($1, nombre),
+         ubicacion = COALESCE($2, ubicacion),
+         zona_piso = COALESCE($3, zona_piso),
+         direccion_ip = COALESCE($4, direccion_ip),
+         estado_conexion = COALESCE($5, estado_conexion)
+       WHERE id = $6
+       RETURNING id, nombre, ubicacion, zona_piso, direccion_ip, mac_address, estado_conexion`,
+      [nombre, ubicacion, zona_piso, direccion_ip, estado_conexion, req.params.id]
     );
 
     if (req.usuario) {

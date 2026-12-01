@@ -68,10 +68,10 @@ router.post('/chat', async (req: Request, res: Response) => {
     // La IA solo recibe dispositivos donde el usuario autenticado es propietario.
     // No se incluyen puertas accesibles mediante permisos compartidos.
     const ownLocks = await pool.query(
-      \`SELECT nombre, ubicacion
+      `SELECT nombre, ubicacion
        FROM dispositivos_cerradura
        WHERE propietario_id = $1
-       ORDER BY nombre, ubicacion\`,
+       ORDER BY nombre, ubicacion`,
       [userId]
     );
 
@@ -96,7 +96,7 @@ router.post('/chat', async (req: Request, res: Response) => {
       recentEvents,
     ] = await Promise.all([
       pool.query(
-        \`SELECT
+        `SELECT
            COUNT(*)::int AS total_eventos,
            COUNT(*) FILTER (WHERE l.evento IN ('PERMITIDO', 'OFFLINE_PERMITIDO'))::int AS accesos_permitidos,
            COUNT(*) FILTER (WHERE l.evento IN ('DENEGADO', 'OFFLINE_DENEGADO'))::int AS accesos_denegados,
@@ -106,53 +106,53 @@ router.post('/chat', async (req: Request, res: Response) => {
            MAX(l.timestamp) AS ultimo_evento
          FROM logs_acceso l
          JOIN dispositivos_cerradura d ON d.id = l.dispositivo_id
-         WHERE \${PERIOD_FILTER}\`,
+         WHERE ${PERIOD_FILTER}`,
         [userId]
       ),
       pool.query(
-        \`SELECT
+        `SELECT
            EXTRACT(HOUR FROM (l.timestamp AT TIME ZONE 'America/Lima'))::int AS hora,
            COUNT(*)::int AS eventos,
            COUNT(*) FILTER (WHERE l.evento IN ('PERMITIDO', 'OFFLINE_PERMITIDO'))::int AS accesos_permitidos,
            COUNT(*) FILTER (WHERE l.evento IN ('DENEGADO', 'OFFLINE_DENEGADO'))::int AS accesos_denegados
          FROM logs_acceso l
          JOIN dispositivos_cerradura d ON d.id = l.dispositivo_id
-         WHERE \${PERIOD_FILTER}
+         WHERE ${PERIOD_FILTER}
          GROUP BY 1
-         ORDER BY eventos DESC, hora ASC\`,
+         ORDER BY eventos DESC, hora ASC`,
         [userId]
       ),
       pool.query(
-        \`SELECT
+        `SELECT
            CONCAT_WS(' ', u.nombre, u.apellido) AS persona,
            COUNT(*)::int AS accesos,
            MAX(l.timestamp) AS ultimo_acceso
          FROM logs_acceso l
          JOIN dispositivos_cerradura d ON d.id = l.dispositivo_id
          JOIN usuarios u ON u.id = l.usuario_id
-         WHERE \${PERIOD_FILTER}
+         WHERE ${PERIOD_FILTER}
            AND l.evento IN ('PERMITIDO', 'OFFLINE_PERMITIDO')
          GROUP BY u.id, u.nombre, u.apellido
          ORDER BY accesos DESC, persona ASC
-         LIMIT 10\`,
+         LIMIT 10`,
         [userId]
       ),
       pool.query(
-        \`SELECT
+        `SELECT
            TO_CHAR(l.timestamp AT TIME ZONE 'America/Lima', 'YYYY-MM-DD') AS fecha,
            COUNT(*)::int AS eventos,
            COUNT(*) FILTER (WHERE l.evento IN ('PERMITIDO', 'OFFLINE_PERMITIDO'))::int AS accesos_permitidos,
            COUNT(*) FILTER (WHERE l.evento IN ('DENEGADO', 'OFFLINE_DENEGADO'))::int AS accesos_denegados
          FROM logs_acceso l
          JOIN dispositivos_cerradura d ON d.id = l.dispositivo_id
-         WHERE \${PERIOD_FILTER}
+         WHERE ${PERIOD_FILTER}
          GROUP BY 1
          ORDER BY fecha DESC
-         LIMIT 90\`,
+         LIMIT 90`,
         [userId]
       ),
       pool.query(
-        \`SELECT
+        `SELECT
            d.nombre AS cerradura,
            d.ubicacion,
            COUNT(*)::int AS eventos,
@@ -160,25 +160,25 @@ router.post('/chat', async (req: Request, res: Response) => {
            COUNT(*) FILTER (WHERE l.evento IN ('DENEGADO', 'OFFLINE_DENEGADO'))::int AS accesos_denegados
          FROM logs_acceso l
          JOIN dispositivos_cerradura d ON d.id = l.dispositivo_id
-         WHERE \${PERIOD_FILTER}
+         WHERE ${PERIOD_FILTER}
          GROUP BY d.id, d.nombre, d.ubicacion
          ORDER BY eventos DESC
-         LIMIT 20\`,
+         LIMIT 20`,
         [userId]
       ),
       pool.query(
-        \`SELECT l.razon, COUNT(*)::int AS intentos
+        `SELECT l.razon, COUNT(*)::int AS intentos
          FROM logs_acceso l
          JOIN dispositivos_cerradura d ON d.id = l.dispositivo_id
-         WHERE \${PERIOD_FILTER}
+         WHERE ${PERIOD_FILTER}
            AND l.evento IN ('DENEGADO', 'OFFLINE_DENEGADO', 'ALERTA_INTRUSION')
          GROUP BY l.razon
          ORDER BY intentos DESC
-         LIMIT 10\`,
+         LIMIT 10`,
         [userId]
       ),
       pool.query(
-        \`SELECT
+        `SELECT
            l.timestamp,
            d.nombre AS cerradura,
            CONCAT_WS(' ', u.nombre, u.apellido) AS persona,
@@ -187,9 +187,9 @@ router.post('/chat', async (req: Request, res: Response) => {
          FROM logs_acceso l
          JOIN dispositivos_cerradura d ON d.id = l.dispositivo_id
          LEFT JOIN usuarios u ON u.id = l.usuario_id
-         WHERE \${PERIOD_FILTER}
+         WHERE ${PERIOD_FILTER}
          ORDER BY l.timestamp DESC
-         LIMIT 30\`,
+         LIMIT 30`,
         [userId]
       ),
     ]);

@@ -1179,15 +1179,13 @@ void procesarTarjeta() {
   bool accessGranted = consultarCacheLocal(uid, nombreUsuario);
 
   if (accessGranted) {
-    // Apertura Inmediata: feedback en milisegundos sin depender de la red
-    Serial.println("[ACCESO] Concedido por NVS local. Apertura inmediata (<5ms).");
-    mostrarPantallaBienvenido(nombreUsuario);
-    abrirCerradura();
-
-    // La apertura ya se ejecutó localmente. Persistimos y enviamos la auditoría
-    // después del pulso, sin esperar respuesta del servidor.
+    // La decisión es local: primero persistimos el evento en NVS (sin llamar a la red),
+    // después accionamos el relé y enviamos el lote por WebSocket sin esperar al servidor.
+    Serial.println("[ACCESO] Concedido por NVS local. No se espera a la API.");
     const char* eventoLocal = webSocket.isConnected() ? "PERMITIDO" : "OFFLINE_PERMITIDO";
     encolarEventoOffline(uid, eventoLocal, "Validado en memoria segura NVS");
+    mostrarPantallaBienvenido(nombreUsuario);
+    abrirCerradura();
     vaciarColaEventosOffline();
   } else {
     // 2. Si no está en caché local pero hay WiFi, fallback a API REST

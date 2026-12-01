@@ -1028,14 +1028,17 @@ bool reglasHorarioPermitidas(const String& rawRules) {
   for (JsonObject rule : rules) {
     int startSeconds = 0;
     int endSeconds = 0;
-    if (!parseHoraSegundos(rule["hora_inicio"] | (const char*)nullptr, startSeconds) ||
-        !parseHoraSegundos(rule["hora_fin"] | (const char*)nullptr, endSeconds) ||
+    const char* startText = rule["hora_inicio"];
+    const char* endText = rule["hora_fin"];
+    if (!parseHoraSegundos(startText, startSeconds) ||
+        !parseHoraSegundos(endText, endSeconds) ||
         startSeconds == endSeconds) {
       continue;
     }
 
     time_t expiresAt = 0;
-    if (!parseFechaUtcEpoch(rule["fecha_limite"] | (const char*)nullptr, expiresAt) || now > expiresAt) {
+    const char* expiryText = rule["fecha_limite"];
+    if (!parseFechaUtcEpoch(expiryText, expiresAt) || now > expiresAt) {
       continue;
     }
 
@@ -1107,7 +1110,8 @@ void guardarReglasCacheLocal(const String& uid, const String& nombreUsuario, Jso
   String serializedRules;
   if (serializeJson(reglas, serializedRules) == 0 ||
       cachePrefs.putString(keyRules.c_str(), serializedRules) == 0) {
-    cachePrefs.putBool(cleanUid.substring(0, 14).c_str(), false);
+    const String keyVal = cleanUid.substring(0, 14);
+    cachePrefs.putBool(keyVal.c_str(), false);
     Serial.println("[ACCESS-CACHE] No se pudieron guardar las reglas horarias; acceso offline bloqueado.");
   }
 }

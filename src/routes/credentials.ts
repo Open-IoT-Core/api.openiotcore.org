@@ -38,7 +38,7 @@ router.get('/', async (req: Request, res: Response) => {
 router.post('/', async (req: Request, res: Response) => {
   const { uid_hex, usuario_id, expira_en, tipo } = req.body ?? {};
   const rawUid = typeof uid_hex === 'string' ? uid_hex.trim().toUpperCase() : '';
-  const normalizedUid = rawUid.replace(/[\\s:-]/g, '');
+  const normalizedUid = rawUid.replace(/[\s:-]/g, '');
 
   if (!normalizedUid || !usuario_id || !expira_en) {
     res.status(400).json({ error: 'uid_hex, usuario_id y expira_en son obligatorios' });

@@ -23,7 +23,12 @@ En instalaciones existentes, respalda la base de datos y ejecuta las migraciones
 - `database/migrations/20261201_offline_event_receipts.sql`: crea los recibos idempotentes que permiten confirmar lotes de eventos del ESP32 sin duplicar registros cuando se reintenta un envío.
 - `database/migrations/20261201_permission_overnight_windows.sql`: permite horarios que cruzan medianoche (por ejemplo, 22:00 a 06:00).
 
-Ejemplo: `psql -d control_acceso_db -f database/migrations/20261201_offline_event_receipts.sql`.
+Ejecuta cada migración pendiente una sola vez, por ejemplo:
+
+```bash
+psql -d control_acceso_db -f database/migrations/20261201_offline_event_receipts.sql
+psql -d control_acceso_db -f database/migrations/20261201_permission_overnight_windows.sql
+```
 
 ## Reglas horarias de acceso
 

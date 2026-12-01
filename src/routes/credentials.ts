@@ -36,31 +36,48 @@ router.get('/', async (req: Request, res: Response) => {
 
 // POST /api/v1/credentials
 router.post('/', async (req: Request, res: Response) => {
-  const { uid_hex, usuario_id, expira_en, tipo } = req.body;
+  const { uid_hex, usuario_id, expira_en, tipo } = req.body ?? {};
+  const rawUid = typeof uid_hex === 'string' ? uid_hex.trim().toUpperCase() : '';
+  const normalizedUid = rawUid.replace(/[\\s:-]/g, '');
 
-  if (!uid_hex || !usuario_id || !expira_en) {
+  if (!normalizedUid || !usuario_id || !expira_en) {
     res.status(400).json({ error: 'uid_hex, usuario_id y expira_en son obligatorios' });
+    return;
+  }
+  if (!/^(?:[0-9A-F]{2}){4,10}$/.test(normalizedUid)) {
+    res.status(400).json({ error: 'El UID debe contener entre 4 y 10 bytes hexadecimales (puedes usar : o - como separador)' });
     return;
   }
 
   try {
+    const duplicate = await pool.query(
+      `SELECT id FROM credenciales
+       WHERE REGEXP_REPLACE(UPPER(uid_hex), '[^0-9A-F]', '', 'g') = $1
+       LIMIT 1`,
+      [normalizedUid]
+    );
+    if (duplicate.rows.length > 0) {
+      res.status(409).json({ error: 'Esa tarjeta (UID) ya está registrada' });
+      return;
+    }
+
     const result = await pool.query(
       `INSERT INTO credenciales (uid_hex, usuario_id, expira_en, tipo)
        VALUES ($1, $2, $3, COALESCE($4, 'RFID_13.56MHZ'))
        RETURNING id, uid_hex, tipo, estado, usuario_id, emitida_en, expira_en`,
-      [uid_hex.toUpperCase(), usuario_id, expira_en, tipo]
+      [normalizedUid, usuario_id, expira_en, tipo]
     );
 
     if (req.usuario) {
       await registrarAuditoria({
         adminId: req.usuario.id,
         accion: 'VINCULAR_CREDENCIAL',
-        payload: { uid_hex: uid_hex.toUpperCase(), usuario_id },
+        payload: { uid_hex: normalizedUid, usuario_id },
         ip: req.ip,
       });
     }
 
-    broadcastToWeb('sync_credentials', { accion: 'VINCULAR_CREDENCIAL', uid_hex: uid_hex.toUpperCase() });
+    broadcastToWeb('sync_credentials', { accion: 'VINCULAR_CREDENCIAL', uid_hex: normalizedUid });
 
     // Notificar a todos los dispositivos autorizados para este usuario
     try {
@@ -71,7 +88,7 @@ router.post('/', async (req: Request, res: Response) => {
       devRes.rows.forEach((r) => {
         notifyDeviceSync(r.dispositivo_id, {
           action: 'CARD_LINKED',
-          uid_hex: uid_hex.toUpperCase(),
+          uid_hex: normalizedUid,
           usuario_id
         });
       });

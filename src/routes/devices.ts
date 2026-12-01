@@ -266,6 +266,7 @@ router.post('/:id/verify', requireAuth, async (req: Request, res: Response) => {
 
     res.json({
       id: device.id,
+      nombre: device.nombre,
       ubicacion: device.ubicacion,
       estado_efectivo: device.estado_efectivo,
       websocket_conectado: wsConnected,

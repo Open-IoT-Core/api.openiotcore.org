@@ -1112,9 +1112,14 @@ void setup() {
   cachePrefs.begin("access_cache", false);
 
   bool configurado = cfgPrefs.getBool("configured", false);
-  deviceId = "ESP32-" + WiFi.macAddress();
-  deviceId.replace(":", "");
-  cfgPrefs.putString("device_id", deviceId); // Mantener una copia por compatibilidad.
+  // Compatibilidad: conserva el ID histórico ya registrado en NVS.
+  // En equipos nuevos, genera un identificador estable derivado de la MAC.
+  deviceId = cfgPrefs.getString("device_id", "");
+  if (deviceId.length() == 0) {
+    deviceId = "ESP32-" + WiFi.macAddress();
+    deviceId.replace(":", "");
+    cfgPrefs.putString("device_id", deviceId);
+  }
 
   apiHost  = cfgPrefs.getString("host", "api.openiotcore.org");
   apiPort  = cfgPrefs.getInt("port", 443);

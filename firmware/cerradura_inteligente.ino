@@ -1305,7 +1305,7 @@ bool validarConAPI(const String& uid, bool& accessGranted, String& nombreUsuario
     const char* nom = resDoc["nombre"] | "";
     const char* reason = resDoc["reason"] | "Motivo no disponible";
     nombreUsuario = String(nom);
-    Serial.printf("[API] Resultado de validación: %s (%s)\\n",
+    Serial.printf("[API] Resultado de validación: %s (%s)\n",
                   accessGranted ? "PERMITIDO" : "DENEGADO", reason);
 
     // Las validaciones REST no se copian como permiso offline permanente.

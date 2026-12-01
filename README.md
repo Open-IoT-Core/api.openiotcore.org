@@ -60,6 +60,13 @@ puede crear operadores adicionales en `POST /api/v1/users`.
 | GET | `/api/v1/logs` | JWT | Auditoría forense con filtros |
 | GET | `/api/v1/logs/export` | JWT | Exporta los mismos filtros a CSV |
 | GET | `/api/v1/dashboard/summary` | JWT | Métricas del panel principal |
+| POST | `/api/v1/assistant/chat` | JWT | Consulta con IA sobre las cerraduras propias y su actividad |
+
+## Asistente IA
+
+El panel incluye un asistente basado en DeepSeek. Configura `DEEPSEEK_API_KEY` en el `.env` del backend (y opcionalmente `DEEPSEEK_MODEL`, por defecto `deepseek-flash`). La clave nunca se expone al navegador.
+
+`POST /api/v1/assistant/chat` recibe `{ "message": "¿En qué horario hay más entradas?", "history": [] }` y requiere JWT. El asistente analiza estadísticas de los últimos 90 días y responde en lenguaje natural. Por seguridad, todas las consultas se filtran en SQL por `dispositivos_cerradura.propietario_id = usuario autenticado`: no incluye cerraduras compartidas mediante permisos ni dispositivos de otros propietarios. El modelo no genera ni ejecuta SQL y esta función no controla las cerraduras. Los datos enviados a DeepSeek omiten UID RFID, MAC e IP.
 
 Filtros disponibles en `/api/v1/logs` (y `/export`): `desde`, `hasta`
 (timestamps ISO), `evento`, `dispositivo_id`, `uid`, `pagina`, `limite`.

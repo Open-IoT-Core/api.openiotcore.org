@@ -37,6 +37,7 @@
 #include <ArduinoJson.h>
 #include <time.h>
 #include <sys/time.h>
+#include <esp_system.h>
 
 // ============================================================
 // PINES EXACTOS DEL CÓDIGO ORIGINAL (SIN MODIFICAR)
@@ -1306,7 +1307,7 @@ void loop() {
   webSocket.loop();
   revisarTemporizadorCerradura();
 
-  // Si hay eventos acumulados en la cola offline y el socket está activo, sincronizarlos
+  // Enviar la cola persistente cuando el socket está activo; nunca se espera el ACK aquí.
   if (numEventosOffline > 0 && webSocket.isConnected()) {
     vaciarColaEventosOffline();
   }

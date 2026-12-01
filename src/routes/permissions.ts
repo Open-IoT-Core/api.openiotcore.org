@@ -45,10 +45,38 @@ router.post('/', async (req: Request, res: Response) => {
     return;
   }
 
+  const timePattern = /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/;
+  if (hora_inicio != null && !timePattern.test(String(hora_inicio))) {
+    res.status(400).json({ error: 'La hora de inicio no tiene un formato válido' });
+    return;
+  }
+  if (hora_fin != null && !timePattern.test(String(hora_fin))) {
+    res.status(400).json({ error: 'La hora final no tiene un formato válido' });
+    return;
+  }
+  const startTime = String(hora_inicio || '00:00:00');
+  const endTime = String(hora_fin || '23:59:59');
+  if (startTime === endTime) {
+    res.status(400).json({ error: 'La hora de inicio y fin no pueden ser iguales' });
+    return;
+  }
+  if (dias_semana != null && (
+    !Array.isArray(dias_semana) ||
+    dias_semana.length === 0 ||
+    dias_semana.some((day: any) => !Number.isInteger(day) || day < 1 || day > 7)
+  )) {
+    res.status(400).json({ error: 'Selecciona al menos un día válido (1=Lunes a 7=Domingo)' });
+    return;
+  }
+  if (Number.isNaN(new Date(fecha_limite).getTime())) {
+    res.status(400).json({ error: 'La fecha límite no es válida' });
+    return;
+  }
+
   try {
     const result = await pool.query(
       `INSERT INTO permisos (usuario_id, dispositivo_id, hora_inicio, hora_fin, dias_semana, fecha_limite)
-       VALUES ($1, $2, COALESCE($3::time, '00:00:00'::time), COALESCE($4::time, '23:59:59'::time), COALESCE($5::int[], '{1,2,3,4,5,6,7}'::int[]), $6::timestamp)
+       VALUES ($1, $2, COALESCE($3::time, '00:00:00'::time), COALESCE($4::time, '23:59:59'::time), COALESCE($5::int[], '{1,2,3,4,5,6,7}'::int[]), $6::timestamptz)
        RETURNING *`,
       [usuario_id, dispositivo_id, hora_inicio || null, hora_fin || null, dias_semana || null, fecha_limite]
     );
@@ -81,13 +109,36 @@ router.post('/', async (req: Request, res: Response) => {
 // PUT /api/v1/permissions/:id
 router.put('/:id', async (req: Request, res: Response) => {
   const { hora_inicio, hora_fin, dias_semana, fecha_limite, activo } = req.body;
+  const timePattern = /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/;
+
+  if (hora_inicio != null && !timePattern.test(String(hora_inicio))) {
+    res.status(400).json({ error: 'La hora de inicio no tiene un formato válido' });
+    return;
+  }
+  if (hora_fin != null && !timePattern.test(String(hora_fin))) {
+    res.status(400).json({ error: 'La hora final no tiene un formato válido' });
+    return;
+  }
+  if (dias_semana != null && (
+    !Array.isArray(dias_semana) ||
+    dias_semana.length === 0 ||
+    dias_semana.some((day: any) => !Number.isInteger(day) || day < 1 || day > 7)
+  )) {
+    res.status(400).json({ error: 'Selecciona al menos un día válido (1=Lunes a 7=Domingo)' });
+    return;
+  }
+  if (fecha_limite != null && Number.isNaN(new Date(fecha_limite).getTime())) {
+    res.status(400).json({ error: 'La fecha límite no es válida' });
+    return;
+  }
+
   try {
     const result = await pool.query(
       `UPDATE permisos SET
          hora_inicio = COALESCE($1::time, hora_inicio),
          hora_fin = COALESCE($2::time, hora_fin),
          dias_semana = COALESCE($3::int[], dias_semana),
-         fecha_limite = COALESCE($4::timestamp, fecha_limite),
+         fecha_limite = COALESCE($4::timestamptz, fecha_limite),
          activo = COALESCE($5::boolean, activo)
        WHERE id = $6
        RETURNING *`,

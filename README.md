@@ -33,7 +33,7 @@ puede crear operadores adicionales en `POST /api/v1/users`.
 
 | Método | Ruta | Auth | Descripción |
 |---|---|---|---|
-| POST | `/api/v1/access/validate` | Ninguna (nodo ESP32) | Valida una tarjeta y registra el log |
+| POST | `/api/v1/access/announce-pairing` | Ninguna (nodo ESP32) | Registra identidad estable y código temporal único de la puerta (1 hora) |\n| GET | `/api/v1/access/check-pairing/:id` | Ninguna (nodo ESP32) | Consulta si la puerta ya fue vinculada |\n| POST | `/api/v1/access/validate` | Ninguna (nodo ESP32) | Valida una tarjeta y registra el log |
 | POST | `/api/v1/auth/login` | Ninguna | Login de operador/admin, devuelve JWT |
 | GET/POST | `/api/v1/users` | JWT | Listar / crear usuarios |
 | GET/PUT/DELETE | `/api/v1/users/:id` | JWT | Ver / editar / desactivar usuario |
@@ -41,7 +41,7 @@ puede crear operadores adicionales en `POST /api/v1/users`.
 | PATCH | `/api/v1/credentials/:id/revoke` | JWT | Revocar una tarjeta |
 | PATCH | `/api/v1/credentials/:id/reactivate` | JWT | Reactivar una tarjeta |
 | DELETE | `/api/v1/credentials/:id` | JWT | Eliminar una tarjeta |
-| GET/POST | `/api/v1/devices` | JWT | Listar / registrar nodos ESP32 |
+| GET/POST | `/api/v1/devices` | JWT | Listar / registrar nodos ESP32 |\n| POST | `/api/v1/devices/claim-by-code` | JWT | Reclamar una puerta con código temporal y asignarle un nombre |
 | PUT | `/api/v1/devices/:id` | JWT (ADMIN) | Editar un nodo |
 | POST | `/api/v1/devices/:id/rotate-key` | JWT (ADMIN) | Generar nueva clave del nodo |
 | DELETE | `/api/v1/devices/:id` | JWT (ADMIN) | Eliminar un nodo |

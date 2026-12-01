@@ -1239,9 +1239,12 @@ void syncOfflineCredentials() {
       Serial.printf("[SYNC] JSON de sincronización inválido: %s\n", err.c_str());
     }
   } else {
-    Serial.printf("[SYNC] Error HTTP al descargar permisos: %d\n", code);
+    const String responseBody = http.getString();
+    Serial.printf("[SYNC] Error HTTP al descargar permisos: %d\\n", code);
+    if (responseBody.length() > 0) {
+      Serial.println("[SYNC] Respuesta del backend: " + responseBody);
+    }
   }
-
   http.end();
 }
 

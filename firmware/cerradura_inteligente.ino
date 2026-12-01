@@ -1240,7 +1240,7 @@ void syncOfflineCredentials() {
     }
   } else {
     const String responseBody = http.getString();
-    Serial.printf("[SYNC] Error HTTP al descargar permisos: %d\\n", code);
+    Serial.printf("[SYNC] Error HTTP al descargar permisos: %d\n", code);
     if (responseBody.length() > 0) {
       Serial.println("[SYNC] Respuesta del backend: " + responseBody);
     }

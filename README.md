@@ -21,13 +21,13 @@ En instalaciones existentes, respalda la base de datos y ejecuta las migraciones
 
 - `database/migrations/20261130_door_names_unique_pairing.sql`: agrega el nombre visible de cada puerta y una restricción única para los códigos temporales de vinculación.
 - `database/migrations/20261201_offline_event_receipts.sql`: crea los recibos idempotentes que permiten confirmar lotes de eventos del ESP32 sin duplicar registros cuando se reintenta un envío.
-- `database/migrations/20261202_permission_overnight_windows.sql`: permite horarios que cruzan medianoche (por ejemplo, 22:00 a 06:00).
+- `database/migrations/20261201_permission_overnight_windows.sql`: permite horarios que cruzan medianoche (por ejemplo, 22:00 a 06:00).
 
 Ejemplo: `psql -d control_acceso_db -f database/migrations/20261201_offline_event_receipts.sql`.
 
 ## Reglas horarias de acceso
 
-Las reglas se evalúan en la zona horaria `America/Lima`. La validación comprueba el día ISO (1 lunes a 7 domingo), hora de inicio y fin y fecha de vencimiento. Si la hora final es menor que la inicial, la ventana cruza medianoche y los minutos después de las 00:00 pertenecen al día en que la ventana comenzó. Para instalaciones existentes, ejecuta `database/migrations/20261202_permission_overnight_windows.sql`.
+Las reglas se evalúan en la zona horaria `America/Lima`. La validación comprueba el día ISO (1 lunes a 7 domingo), hora de inicio y fin y fecha de vencimiento. Si la hora final es menor que la inicial, la ventana cruza medianoche y los minutos después de las 00:00 pertenecen al día en que la ventana comenzó. Para instalaciones existentes, ejecuta `database/migrations/20261201_permission_overnight_windows.sql`.
 
 El ESP32 guarda en NVS las reglas completas por UID, no un permiso booleano permanente. Sin hora sincronizada o sin una regla vigente no concede acceso offline. Al cambiar, pausar o eliminar permisos, el dispositivo descarga nuevamente el paquete completo para evitar conservar reglas antiguas.
 

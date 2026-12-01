@@ -129,7 +129,9 @@ void confirmarColaEventos(JsonArray eventIds);
 void encolarEventoOffline(const String& uid, const String& evento, const String& razon);
 void eliminarDeCacheLocal(const String& uid);
 void actualizarCacheLocal(const String& uid, bool permitido, const String& nombreUsuario = "");
+void guardarReglasCacheLocal(const String& uid, const String& nombreUsuario, JsonArray reglas);
 bool consultarCacheLocal(const String& uid, String& nombreUsuario);
+bool reglasHorarioPermitidas(const String& rawRules);
 
 // ============================================================
 // UTILIDADES DE PANTALLA OLED
@@ -733,14 +735,18 @@ void initWebSockets() {
 
             Serial.printf("[WS-DELTA] Actualización en tiempo real: %s (UID: %s)\n", deltaAction ? deltaAction : "NONE", uidHex ? uidHex : "NONE");
 
-            if (deltaAction && (strcmp(deltaAction, "CARD_REVOKED") == 0 || strcmp(deltaAction, "DELETE_PERMISSION") == 0)) {
-              if (uidHex) {
-                eliminarDeCacheLocal(String(uidHex));
-              }
-            } else if (deltaAction && (strcmp(deltaAction, "CARD_LINKED") == 0 || strcmp(deltaAction, "ADD_PERMISSION") == 0 || strcmp(deltaAction, "UPDATE_PERMISSION") == 0)) {
-              if (uidHex) {
-                actualizarCacheLocal(String(uidHex), true, nombre ? String(nombre) : "Usuario");
-              }
+            if (deltaAction && (
+              strcmp(deltaAction, "CARD_REVOKED") == 0 ||
+              strcmp(deltaAction, "CARD_LINKED") == 0 ||
+              strcmp(deltaAction, "ADD_PERMISSION") == 0 ||
+              strcmp(deltaAction, "UPDATE_PERMISSION") == 0 ||
+              strcmp(deltaAction, "PAUSE_PERMISSION") == 0 ||
+              strcmp(deltaAction, "DELETE_PERMISSION") == 0
+            )) {
+              // Las reglas incluyen varias franjas y días. No aplicar un delta
+              // parcial como si fuera autorización permanente: descargar el estado completo.
+              Serial.println("[WS-SYNC] Cambio de credencial/horario. Actualizando caché completa...");
+              syncOfflineCredentials();
             }
           } else if (eventName && strcmp(eventName, "offline_events_ack") == 0) {
             JsonArray eventIds = doc["event_ids"].as<JsonArray>();
@@ -963,14 +969,121 @@ void vaciarColaEventosOffline() {
   }
 }
 
+String claveReglasCache(const String& cleanUid) {
+  return "r_" + cleanUid.substring(0, 12);
+}
+
+bool parseHoraSegundos(const char* value, int& secondsOut) {
+  if (!value) return false;
+  int hour = 0, minute = 0, second = 0;
+  const int parsed = sscanf(value, "%d:%d:%d", &hour, &minute, &second);
+  if (parsed < 2 || hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59) {
+    return false;
+  }
+  secondsOut = hour * 3600 + minute * 60 + second;
+  return true;
+}
+
+bool parseFechaUtcEpoch(const char* value, time_t& epochOut) {
+  if (!value) return false;
+  int year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0;
+  if (sscanf(value, "%d-%d-%dT%d:%d:%d", &year, &month, &day, &hour, &minute, &second) != 6) {
+    return false;
+  }
+
+  struct tm parsed = {};
+  parsed.tm_year = year - 1900;
+  parsed.tm_mon = month - 1;
+  parsed.tm_mday = day;
+  parsed.tm_hour = hour;
+  parsed.tm_min = minute;
+  parsed.tm_sec = second;
+  epochOut = timegm(&parsed);
+  return epochOut > 0;
+}
+
+bool reglasHorarioPermitidas(const String& rawRules) {
+  const time_t now = time(nullptr);
+  if (now < 1700000000) {
+    Serial.println("[ACCESS-CACHE] Reloj sin sincronizar; no se permite acceso por horario offline.");
+    return false;
+  }
+
+  struct tm localNow = {};
+  if (!localtime_r(&now, &localNow)) return false;
+
+  const int todayIso = localNow.tm_wday == 0 ? 7 : localNow.tm_wday;
+  const int previousIso = todayIso == 1 ? 7 : todayIso - 1;
+  const int currentSeconds = localNow.tm_hour * 3600 + localNow.tm_min * 60 + localNow.tm_sec;
+
+  DynamicJsonDocument doc(4096);
+  if (deserializeJson(doc, rawRules)) {
+    Serial.println("[ACCESS-CACHE] Reglas horarias inválidas en NVS.");
+    return false;
+  }
+
+  JsonArray rules = doc.as<JsonArray>();
+  if (rules.isNull() || rules.size() == 0) return false;
+
+  for (JsonObject rule : rules) {
+    int startSeconds = 0;
+    int endSeconds = 0;
+    if (!parseHoraSegundos(rule["hora_inicio"] | (const char*)nullptr, startSeconds) ||
+        !parseHoraSegundos(rule["hora_fin"] | (const char*)nullptr, endSeconds) ||
+        startSeconds == endSeconds) {
+      continue;
+    }
+
+    time_t expiresAt = 0;
+    if (!parseFechaUtcEpoch(rule["fecha_limite"] | (const char*)nullptr, expiresAt) || now > expiresAt) {
+      continue;
+    }
+
+    JsonArray days = rule["dias_semana"].as<JsonArray>();
+    if (days.isNull() || days.size() == 0) continue;
+
+    bool dayMatches = false;
+    if (startSeconds < endSeconds) {
+      for (JsonVariant day : days) {
+        if (day.as<int>() == todayIso) {
+          dayMatches = true;
+          break;
+        }
+      }
+
+      if (dayMatches && currentSeconds >= startSeconds && currentSeconds <= endSeconds) {
+        return true;
+      }
+    } else {
+      // Ventana nocturna: las horas posteriores a medianoche pertenecen
+      // al día anterior, que es el día seleccionado en la regla.
+      const int ruleDay = currentSeconds >= startSeconds ? todayIso : previousIso;
+      const bool insideWindow = currentSeconds >= startSeconds || currentSeconds <= endSeconds;
+
+      for (JsonVariant day : days) {
+        if (day.as<int>() == ruleDay) {
+          dayMatches = true;
+          break;
+        }
+      }
+
+      if (dayMatches && insideWindow) return true;
+    }
+  }
+
+  return false;
+}
+
 void eliminarDeCacheLocal(const String& uid) {
   String cleanUid = uid;
   cleanUid.toUpperCase();
   String keyVal = cleanUid.substring(0, 14);
   String keyNom = "n_" + cleanUid.substring(0, 12);
+  String keyRules = claveReglasCache(cleanUid);
   cachePrefs.remove(keyVal.c_str());
   cachePrefs.remove(keyNom.c_str());
-  Serial.println("[NVS] Credencial revocada/eliminada de caché: " + cleanUid);
+  cachePrefs.remove(keyRules.c_str());
+  Serial.println("[NVS] Credencial y reglas eliminadas de caché: " + cleanUid);
 }
 
 void actualizarCacheLocal(const String& uid, bool permitido, const String& nombreUsuario) {
@@ -984,14 +1097,41 @@ void actualizarCacheLocal(const String& uid, bool permitido, const String& nombr
   }
 }
 
+void guardarReglasCacheLocal(const String& uid, const String& nombreUsuario, JsonArray reglas) {
+  String cleanUid = uid;
+  cleanUid.toUpperCase();
+  if (cleanUid.length() == 0 || reglas.isNull() || reglas.size() == 0) return;
+
+  actualizarCacheLocal(cleanUid, true, nombreUsuario);
+  String keyRules = claveReglasCache(cleanUid);
+  String serializedRules;
+  if (serializeJson(reglas, serializedRules) == 0 ||
+      cachePrefs.putString(keyRules.c_str(), serializedRules) == 0) {
+    cachePrefs.putBool(cleanUid.substring(0, 14).c_str(), false);
+    Serial.println("[ACCESS-CACHE] No se pudieron guardar las reglas horarias; acceso offline bloqueado.");
+  }
+}
+
 bool consultarCacheLocal(const String& uid, String& nombreUsuario) {
   String cleanUid = uid;
   cleanUid.toUpperCase();
   String keyVal = cleanUid.substring(0, 14);
   String keyNom = "n_" + cleanUid.substring(0, 12);
-  bool permitido = cachePrefs.getBool(keyVal.c_str(), false);
+  String keyRules = claveReglasCache(cleanUid);
+
+  const bool permitido = cachePrefs.getBool(keyVal.c_str(), false);
   nombreUsuario = cachePrefs.getString(keyNom.c_str(), "Usuario");
-  return permitido;
+  if (!permitido) return false;
+
+  const String rules = cachePrefs.getString(keyRules.c_str(), "");
+  if (rules.length() == 0) {
+    // Compatibilidad segura: nunca convertir un booleano de firmware antiguo
+    // en permiso permanente cuando no se conocen los días ni el horario.
+    Serial.println("[ACCESS-CACHE] La tarjeta no tiene reglas horarias sincronizadas.");
+    return false;
+  }
+
+  return reglasHorarioPermitidas(rules);
 }
 
 void syncOfflineCredentials() {
@@ -1020,24 +1160,50 @@ void syncOfflineCredentials() {
     beginOk = http.begin(url);
   }
 
-  if (beginOk) {
-    int code = http.GET();
-    if (code == 200) {
-      DynamicJsonDocument doc(4096);
-      if (!deserializeJson(doc, http.getString())) {
-        JsonArray creds = doc["credenciales_autorizadas"];
-        for (JsonObject c : creds) {
-          const char* uid = c["uid_hex"];
-          const char* nom = c["nombre"];
-          if (uid) {
-            actualizarCacheLocal(String(uid), true, nom ? String(nom) : "Usuario");
-          }
-        }
-        Serial.printf("[SYNC] Credenciales descargadas y guardadas en NVS: %d tarjetas activas.\n", creds.size());
+  if (!beginOk) return;
+
+  http.setTimeout(8000);
+  const int code = http.GET();
+  if (code == 200) {
+    DynamicJsonDocument doc(16384);
+    DeserializationError err = deserializeJson(doc, http.getString());
+
+    if (!err) {
+      const uint64_t serverEpoch = doc["server_time_epoch"] | 0ULL;
+      if (serverEpoch > 1700000000ULL) {
+        struct timeval tv;
+        tv.tv_sec = (time_t)serverEpoch;
+        tv.tv_usec = 0;
+        settimeofday(&tv, nullptr);
+        Serial.println("[TIME] Reloj ajustado desde offline-sync.");
       }
+
+      JsonArray creds = doc["credenciales_autorizadas"].as<JsonArray>();
+      // Reemplazo completo: así una revocación o un horario pausado no sobrevive
+      // como autorización antigua dentro de la NVS.
+      cachePrefs.clear();
+
+      int saved = 0;
+      for (JsonObject credential : creds) {
+        const char* uid = credential["uid_hex"] | "";
+        const char* name = credential["nombre"] | "Usuario";
+        JsonArray rules = credential["reglas"].as<JsonArray>();
+
+        if (uid && uid[0] && !rules.isNull() && rules.size() > 0) {
+          guardarReglasCacheLocal(String(uid), String(name), rules);
+          saved++;
+        }
+      }
+
+      Serial.printf("[SYNC] %d credenciales con reglas horarias guardadas en NVS.\n", saved);
+    } else {
+      Serial.printf("[SYNC] JSON de sincronización inválido: %s\n", err.c_str());
     }
-    http.end();
+  } else {
+    Serial.printf("[SYNC] Error HTTP al descargar permisos: %d\n", code);
   }
+
+  http.end();
 }
 
 // ============================================================
@@ -1100,7 +1266,8 @@ bool validarConAPI(const String& uid, bool& accessGranted, String& nombreUsuario
     const char* nom = resDoc["nombre"] | "";
     nombreUsuario = String(nom);
 
-    actualizarCacheLocal(uid, accessGranted, nombreUsuario);
+    // Las validaciones REST no se copian como permiso offline permanente.
+    // Solo el paquete completo de offline-sync contiene días, horas y vencimiento.
     return true;
   }
 
@@ -1255,6 +1422,9 @@ void setup() {
   pinMode(RELAY_2_PIN, OUTPUT);
   digitalWrite(RELAY_1_PIN, HIGH);
   digitalWrite(RELAY_2_PIN, HIGH);
+
+  setenv("TZ", "PET-5", 1);
+  tzset();
 
   cfgPrefs.begin("cfg", false);
   cachePrefs.begin("access_cache", false);

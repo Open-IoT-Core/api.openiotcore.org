@@ -245,7 +245,7 @@ router.post('/chat', async (req: Request, res: Response) => {
           { role: 'user', content: contextMessage },
         ],
         temperature: 0.2,
-        max_tokens: 900,
+        max_tokens: 1400,
         stream: true,
       }),
       signal: upstreamController.signal,
@@ -283,54 +283,88 @@ router.post('/chat', async (req: Request, res: Response) => {
     const reader = deepseekResponse.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
-    let completed = false;
+    let providerDone = false;
+    let finishReason: string | null = null;
 
-    while (!completed) {
+    const processProviderEvent = (rawEvent: string) => {
+      const dataLines: string[] = [];
+
+      for (const line of rawEvent.split(/\r?\n/)) {
+        if (line.startsWith('data:')) {
+          dataLines.push(line.slice(5).trim());
+        }
+      }
+
+      if (dataLines.length === 0) return;
+
+      const payload = dataLines.join('\n');
+      if (payload === '[DONE]') {
+        providerDone = true;
+        return;
+      }
+
+      let part: any;
+      try {
+        part = JSON.parse(payload);
+      } catch (parseError) {
+        console.error('[ASSISTANT] Fragmento SSE JSON inválido:', String(payload).slice(0, 300));
+        throw new Error('DeepSeek envió un fragmento de respuesta inválido.');
+      }
+
+      if (part?.error) {
+        throw new Error(part.error.message || 'Error devuelto por DeepSeek');
+      }
+
+      const choice = part?.choices?.[0];
+      const token = choice?.delta?.content;
+
+      if (typeof token === 'string' && token.length > 0) {
+        sendEvent('token', { content: token });
+      }
+
+      if (choice?.finish_reason) {
+        finishReason = String(choice.finish_reason);
+      }
+    };
+
+    while (!providerDone) {
       const chunk = await reader.read();
       buffer += decoder.decode(chunk.value || new Uint8Array(), { stream: !chunk.done });
 
-      let lineBreak = buffer.indexOf('\n');
-      while (lineBreak !== -1) {
-        const line = buffer.slice(0, lineBreak).trim();
-        buffer = buffer.slice(lineBreak + 1);
+      // Un evento SSE puede llegar repartido entre varios chunks TCP.
+      const events = buffer.split(/\r?\n\r?\n/);
+      buffer = events.pop() || '';
 
-        if (line.startsWith('data:')) {
-          const payload = line.slice(5).trim();
-
-          if (payload === '[DONE]') {
-            sendEvent('done', { ok: true });
-            completed = true;
-            break;
-          }
-
-          if (payload) {
-            try {
-              const part: any = JSON.parse(payload);
-              const token = part?.choices?.[0]?.delta?.content;
-              if (typeof token === 'string' && token.length > 0) {
-                sendEvent('token', { content: token });
-              }
-
-              if (part?.error) {
-                throw new Error(part.error.message || 'Error devuelto por DeepSeek');
-              }
-            } catch (parseError: any) {
-              if (parseError instanceof SyntaxError) {
-                console.warn('[ASSISTANT] Se ignoró un fragmento SSE inválido.');
-              } else {
-                throw parseError;
-              }
-            }
-          }
-        }
-
-        lineBreak = buffer.indexOf('\n');
+      for (const event of events) {
+        processProviderEvent(event);
+        if (providerDone) break;
       }
 
-      if (chunk.done) break;
+      if (chunk.done) {
+        // No descartar el último evento si el proveedor cerró sin añadir el separador final.
+        if (!providerDone && buffer.trim()) {
+          processProviderEvent(buffer);
+        }
+        buffer = '';
+        break;
+      }
     }
 
-    if (!completed) sendEvent('done', { ok: true });
+    if (finishReason === 'length') {
+      sendEvent('error', {
+        error: 'DeepSeek alcanzó el límite de longitud de respuesta. La respuesta puede estar incompleta; prueba a pedir un resumen más concreto.'
+      });
+      res.end();
+      return;
+    }
+
+    // [DONE] es el cierre normal. Algunos proveedores terminan con finish_reason=stop
+    // sin emitir [DONE]; eso también es un cierre válido. EOF sin ambos indica corte.
+    if (!providerDone && finishReason !== 'stop') {
+      throw new Error('DeepSeek cerró la conexión antes de completar la respuesta.');
+    }
+
+    sendEvent('done', { ok: true });
     res.end();
   } catch (err: any) {
     const message = err?.name === 'TimeoutError' || err?.name === 'AbortError'

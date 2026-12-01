@@ -147,7 +147,7 @@ async function safeInsertLog(
 router.post('/validate', async (req: Request, res: Response) => {
   const { device_id, uid_hex } = req.body ?? {};
   const rawUid = typeof uid_hex === 'string' ? uid_hex.trim().toUpperCase() : '';
-  const normalizedUid = rawUid.replace(/[\\s:-]/g, '');
+  const normalizedUid = rawUid.replace(/[\s:-]/g, '');
 
   if (!device_id || !normalizedUid) {
     res.status(400).json({ error: 'device_id y uid_hex son obligatorios' });
@@ -340,7 +340,7 @@ router.get('/offline-sync', async (req: Request, res: Response) => {
   try {
     const result = await pool.query(
       `SELECT
-         c.uid_hex: normalizedUid,
+         REGEXP_REPLACE(UPPER(c.uid_hex), '[^0-9A-F]', '', 'g') AS uid_hex,
          c.usuario_id,
          u.nombre,
          u.apellido,

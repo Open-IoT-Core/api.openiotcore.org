@@ -26,7 +26,7 @@ router.get('/', async (req: Request, res: Response) => {
        JOIN usuarios u ON u.id = p.usuario_id
        JOIN dispositivos_cerradura d ON d.id = p.dispositivo_id
        ${where}
-       ORDER BY d.ubicacion, u.apellido`,
+       ORDER BY d.nombre, u.apellido`,
       params
     );
     res.json(result.rows);

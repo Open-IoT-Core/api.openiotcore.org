@@ -28,7 +28,8 @@ CREATE TABLE credenciales (
 
 -- 3. TABLA: dispositivos_cerradura (con propietario y código de vinculación de 8 dígitos)
 CREATE TABLE dispositivos_cerradura (
-  id VARCHAR(32) PRIMARY KEY, -- Ej: "ESP32-000000000000"
+  id VARCHAR(32) PRIMARY KEY, -- Identidad estable basada en la MAC del ESP32
+  nombre VARCHAR(100) NOT NULL DEFAULT 'Puerta sin nombre',
   ubicacion VARCHAR(150) NOT NULL DEFAULT 'Sin asignar',
   zona_piso VARCHAR(50) NOT NULL DEFAULT 'General',
   direccion_ip VARCHAR(45) NOT NULL DEFAULT '0.0.0.0',
@@ -102,3 +103,6 @@ CREATE INDEX idx_permisos_lookup ON permisos USING btree (usuario_id, dispositiv
 CREATE INDEX idx_logs_timestamp ON logs_acceso USING btree (timestamp DESC);
 CREATE INDEX idx_dispositivos_propietario ON dispositivos_cerradura USING btree (propietario_id);
 CREATE INDEX idx_dispositivos_codigo ON dispositivos_cerradura USING btree (codigo_vinculacion);
+CREATE UNIQUE INDEX uq_dispositivos_codigo_vinculacion
+  ON dispositivos_cerradura (UPPER(codigo_vinculacion))
+  WHERE codigo_vinculacion IS NOT NULL;

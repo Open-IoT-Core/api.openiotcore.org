@@ -30,6 +30,16 @@ psql -d control_acceso_db -f database/migrations/20261201_offline_event_receipts
 psql -d control_acceso_db -f database/migrations/20261201_permission_overnight_windows.sql
 ```
 
+## Comportamiento de tarjetas sin horario
+
+Una credencial y su usuario deben estar activos y la tarjeta no debe haber
+vencido. Si no existe ninguna política para la combinación de esa persona y
+esa cerradura, el acceso se permite las 24 horas, todos los días. Cuando sí
+existe una política para esa cerradura, se respetan sus días, horas, fecha
+límite y estado: una política pausada, vencida o fuera de horario no autoriza
+el acceso. El mismo comportamiento se aplica tanto a la validación online
+como a la caché offline del ESP32.
+
 ## Reglas horarias de acceso
 
 Las reglas se evalúan en la zona horaria `America/Lima`. La validación comprueba el día ISO (1 lunes a 7 domingo), hora de inicio y fin y fecha de vencimiento. Si la hora final es menor que la inicial, la ventana cruza medianoche y los minutos después de las 00:00 pertenecen al día en que la ventana comenzó. Para instalaciones existentes, ejecuta `database/migrations/20261201_permission_overnight_windows.sql`.

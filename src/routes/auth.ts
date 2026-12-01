@@ -13,7 +13,8 @@ const router = Router();
 /**
  * POST /api/v1/auth/register
  * Body: { nombre, apellido, correo, clave, departamento, rol? }
- * Registro público o autoconfigurado de nuevos usuarios / administradores.
+ * Registro público: el primer usuario activo con contraseña obtiene ADMIN una sola vez;
+ * los registros posteriores siempre se crean como USUARIO.
  */
 router.post('/register', authLimiter, async (req: Request, res: Response) => {
   const body = req.body ?? {};

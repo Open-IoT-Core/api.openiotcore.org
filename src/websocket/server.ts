@@ -232,10 +232,10 @@ async function procesarLoteEventosOffline(deviceId: string, events: any[]): Prom
       // Este recibo vuelve idempotente el envío: si se pierde el ACK, el retry
       // reconoce el evento ya guardado y no duplica su fila en logs_acceso.
       const receipt = await client.query(
-        \`INSERT INTO offline_event_receipts (event_id, dispositivo_id)
+        `INSERT INTO offline_event_receipts (event_id, dispositivo_id)
          VALUES ($1, $2)
          ON CONFLICT (event_id) DO NOTHING
-         RETURNING event_id\`,
+         RETURNING event_id`,
         [eventId, deviceId]
       );
 
@@ -271,11 +271,11 @@ async function procesarLoteEventosOffline(deviceId: string, events: any[]): Prom
       let apellido: string | null = null;
 
       const credential = await client.query(
-        \`SELECT c.usuario_id, u.nombre, u.apellido
+        `SELECT c.usuario_id, u.nombre, u.apellido
          FROM credenciales c
          JOIN usuarios u ON u.id = c.usuario_id
          WHERE UPPER(c.uid_hex) = UPPER($1)
-         LIMIT 1\`,
+         LIMIT 1`,
         [uidHex]
       );
 
@@ -286,8 +286,8 @@ async function procesarLoteEventosOffline(deviceId: string, events: any[]): Prom
       }
 
       await client.query(
-        \`INSERT INTO logs_acceso (dispositivo_id, uid_leido, usuario_id, evento, razon, timestamp)
-         VALUES ($1, $2, $3, $4, $5, $6)\`,
+        `INSERT INTO logs_acceso (dispositivo_id, uid_leido, usuario_id, evento, razon, timestamp)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
         [deviceId, uidHex, usuarioId, evento, razon, timestamp]
       );
 
@@ -313,7 +313,7 @@ async function procesarLoteEventosOffline(deviceId: string, events: any[]): Prom
       broadcastToWeb('access_event', event);
     }
 
-    console.log(\`[OFFLINE-SYNC] Confirmados \${acceptedEventIds.length} eventos de \${deviceId}\`);
+    console.log(`[OFFLINE-SYNC] Confirmados ${acceptedEventIds.length} eventos de ${deviceId}`);
     return acceptedEventIds;
   } catch (err) {
     try { await client.query('ROLLBACK'); } catch (rollbackErr) {

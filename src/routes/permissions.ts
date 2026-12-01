@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import pool from '../config/db';
 import { requireAuth } from '../middleware/auth';
 import { registrarAuditoria } from '../utils/audit';
-import { broadcastToWeb, notifyDeviceSync } from '../websocket/server';
+import { broadcastToWeb, broadcastToAllDevices } from '../websocket/server';
 
 const router = Router();
 
@@ -92,9 +92,9 @@ router.post('/', async (req: Request, res: Response) => {
 
     broadcastToWeb('sync_credentials', { accion: 'CREAR_PERMISO', permiso_id: result.rows[0].id });
     
-    // Notificación en tiempo real al dispositivo IoT para actualizar memoria NVS
-    notifyDeviceSync(dispositivo_id, {
-      action: 'ADD_PERMISSION',
+    // El cambio puede retirar el acceso 24/7 predeterminado y restringirlo
+    // a este horario. Todos los lectores deben recalcular su caché local.
+    broadcastToAllDevices('ADD_PERMISSION', {
       permiso: result.rows[0],
       dispositivo_id
     });
@@ -164,9 +164,8 @@ router.put('/:id', async (req: Request, res: Response) => {
 
     broadcastToWeb('sync_credentials', { accion: 'EDITAR_PERMISO', permiso_id: req.params.id });
     
-    // Notificación en tiempo real al dispositivo IoT
-    notifyDeviceSync(result.rows[0].dispositivo_id, {
-      action: 'UPDATE_PERMISSION',
+    // Recalcular cachés globales para retirar o actualizar reglas previas.
+    broadcastToAllDevices('UPDATE_PERMISSION', {
       permiso: result.rows[0],
       dispositivo_id: result.rows[0].dispositivo_id
     });
@@ -205,9 +204,8 @@ router.patch('/:id/pause', async (req: Request, res: Response) => {
 
     broadcastToWeb('sync_credentials', { accion: 'PAUSAR_PERMISO', permiso_id: req.params.id });
 
-    // Notificación en tiempo real al dispositivo IoT para pausar regla en caché NVS
-    notifyDeviceSync(result.rows[0].dispositivo_id, {
-      action: 'PAUSE_PERMISSION',
+    // La pausa debe propagarse para quitar autorizaciones cacheadas en lectores.
+    broadcastToAllDevices('PAUSE_PERMISSION', {
       permiso_id: req.params.id,
       usuario_id: result.rows[0].usuario_id
     });
@@ -238,9 +236,8 @@ router.delete('/:id', async (req: Request, res: Response) => {
 
     broadcastToWeb('sync_credentials', { accion: 'ELIMINAR_PERMISO', permiso_id: req.params.id });
 
-    // Notificación en tiempo real al dispositivo IoT para eliminar regla de NVS
-    notifyDeviceSync(result.rows[0].dispositivo_id, {
-      action: 'DELETE_PERMISSION',
+    // Al borrar una política puede volver el acceso 24/7; sincronizar todos.
+    broadcastToAllDevices('DELETE_PERMISSION', {
       permiso_id: req.params.id,
       usuario_id: result.rows[0].usuario_id
     });

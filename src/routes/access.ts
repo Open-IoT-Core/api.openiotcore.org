@@ -248,7 +248,7 @@ router.post('/validate', async (req: Request, res: Response) => {
           (
             p.hora_inicio <= p.hora_fin
             AND r.hora_local::time BETWEEN p.hora_inicio AND p.hora_fin
-            AND EXTRACT(ISODOW FROM r.hora_local)::int = ANY(p.dias_semana)
+            AND EXTRACT(ISODOW FROM r.hora_local)::smallint = ANY(p.dias_semana)
           )
           OR
           (
@@ -256,7 +256,7 @@ router.post('/validate', async (req: Request, res: Response) => {
             AND (
               (
                 r.hora_local::time >= p.hora_inicio
-                AND EXTRACT(ISODOW FROM r.hora_local)::int = ANY(p.dias_semana)
+                AND EXTRACT(ISODOW FROM r.hora_local)::smallint = ANY(p.dias_semana)
               )
               OR
               (
@@ -266,7 +266,7 @@ router.post('/validate', async (req: Request, res: Response) => {
                     WHEN EXTRACT(ISODOW FROM r.hora_local)::int = 1 THEN 7
                     ELSE EXTRACT(ISODOW FROM r.hora_local)::int - 1
                   END
-                ) = ANY(p.dias_semana)
+                )::smallint = ANY(p.dias_semana)
               )
             )
           )

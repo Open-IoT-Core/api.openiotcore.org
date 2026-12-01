@@ -103,6 +103,10 @@ String wifiSsid;
 String wifiPass;
 String pairingCode = "";
 
+// Último UID procesado: evita volver a ejecutar una tarjeta que permanece
+// sobre el lector después de PICC_HaltA(). Se limpia al retirar la tarjeta.
+String ultimoUidProcesado = "";
+
 // ============================================================
 // ESTRUCTURAS DE BUFFER OFFLINE Y DECLARACIONES
 // ============================================================
@@ -1376,8 +1380,7 @@ String leerUID() {
   return uid;
 }
 
-void procesarTarjeta() {
-  String uid = leerUID();
+void procesarTarjeta(const String& uid) {
   Serial.println("[RFID] UID escaneado: " + uid);
 
   // Notificación instantánea vía WebSocket para telemetría / enrolamiento
@@ -1544,11 +1547,40 @@ void loop() {
     syncOfflineCredentials();
   }
 
-  if (!rfid.PICC_IsNewCardPresent() || !rfid.PICC_ReadCardSerial()) {
-    delay(10);
+  // WUPA despierta tarjetas tanto en estado IDLE como HALT. El flujo anterior
+  // usaba PICC_IsNewCardPresent() (REQA), que ignora una tarjeta que acabamos
+  // de dejar en HALT con PICC_HaltA().
+  byte atqa[2];
+  byte atqaSize = sizeof(atqa);
+  MFRC522::StatusCode wakeStatus = rfid.PICC_WakeupA(atqa, &atqaSize);
+
+  if (wakeStatus != MFRC522::STATUS_OK &&
+      wakeStatus != MFRC522::STATUS_COLLISION) {
+    // Si no hay ninguna tarjeta en el campo, permitir que se vuelva a leer
+    // incluso el mismo UID cuando se presente de nuevo.
+    ultimoUidProcesado = "";
+    delay(20);
     return;
   }
 
-  procesarTarjeta();
+  if (!rfid.PICC_ReadCardSerial()) {
+    rfid.PCD_StopCrypto1();
+    delay(20);
+    return;
+  }
+
+  const String uid = leerUID();
+
+  // Si la misma tarjeta sigue apoyada, volver a dejarla en HALT y esperar
+  // a que se retire; así WUPA no provoca aperturas repetidas.
+  if (uid == ultimoUidProcesado) {
+    rfid.PICC_HaltA();
+    rfid.PCD_StopCrypto1();
+    delay(40);
+    return;
+  }
+
+  ultimoUidProcesado = uid;
+  procesarTarjeta(uid);
   delay(300);
 }

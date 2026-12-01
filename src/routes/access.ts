@@ -145,10 +145,16 @@ async function safeInsertLog(
  * Respuesta: { access_granted: boolean, reason: string }
  */
 router.post('/validate', async (req: Request, res: Response) => {
-  const { device_id, uid_hex } = req.body;
+  const { device_id, uid_hex } = req.body ?? {};
+  const rawUid = typeof uid_hex === 'string' ? uid_hex.trim().toUpperCase() : '';
+  const normalizedUid = rawUid.replace(/[\\s:-]/g, '');
 
-  if (!device_id || !uid_hex) {
+  if (!device_id || !normalizedUid) {
     res.status(400).json({ error: 'device_id y uid_hex son obligatorios' });
+    return;
+  }
+  if (!/^(?:[0-9A-F]{2}){4,10}$/.test(normalizedUid)) {
+    res.status(400).json({ error: 'El UID RFID tiene un formato hexadecimal inválido' });
     return;
   }
 
@@ -174,16 +180,16 @@ router.post('/validate', async (req: Request, res: Response) => {
              u.id AS usuario_id, u.nombre, u.apellido, u.estado AS estado_usr
       FROM credenciales c
       JOIN usuarios u ON c.usuario_id = u.id
-      WHERE c.uid_hex = $1;
+      WHERE REGEXP_REPLACE(UPPER(c.uid_hex), '[^0-9A-F]', '', 'g') = $1;
     `;
-    const credRes = await pool.query(credQuery, [uid_hex]);
+    const credRes = await pool.query(credQuery, [normalizedUid]);
 
     if (credRes.rows.length === 0) {
-      safeInsertLog(device_id, uid_hex, 'DENEGADO', 'Tarjeta no registrada');
+      safeInsertLog(device_id, normalizedUid, 'DENEGADO', 'Tarjeta no registrada');
 
       broadcastToWeb('access_event', {
         device_id,
-        uid_hex,
+        uid_hex: normalizedUid,
         evento: 'DENEGADO',
         razon: 'Tarjeta no registrada',
         timestamp: new Date(),
@@ -196,11 +202,11 @@ router.post('/validate', async (req: Request, res: Response) => {
     const { usuario_id, nombre, apellido, estado_cred, estado_usr, expira_en } = credRes.rows[0];
 
     if (estado_cred !== 'ACTIVA' || estado_usr !== 'ACTIVO') {
-      safeInsertLog(device_id, uid_hex, 'DENEGADO', 'Credencial o usuario inactivo', usuario_id);
+      safeInsertLog(device_id, normalizedUid, 'DENEGADO', 'Credencial o usuario inactivo', usuario_id);
 
       broadcastToWeb('access_event', {
         device_id,
-        uid_hex,
+        uid_hex: normalizedUid,
         usuario_id,
         nombre,
         apellido,
@@ -214,10 +220,10 @@ router.post('/validate', async (req: Request, res: Response) => {
     }
 
     if (new Date(expira_en).getTime() < Date.now()) {
-      safeInsertLog(device_id, uid_hex, 'DENEGADO', 'Credencial expirada', usuario_id);
+      safeInsertLog(device_id, normalizedUid, 'DENEGADO', 'Credencial expirada', usuario_id);
       broadcastToWeb('access_event', {
         device_id,
-        uid_hex,
+        uid_hex: normalizedUid,
         usuario_id,
         nombre,
         apellido,
@@ -276,11 +282,11 @@ router.post('/validate', async (req: Request, res: Response) => {
     const permRes = await pool.query(permQuery, [usuario_id, device_id]);
 
     if (permRes.rows.length > 0) {
-      safeInsertLog(device_id, uid_hex, 'PERMITIDO', 'Acceso autorizado', usuario_id);
+      safeInsertLog(device_id, normalizedUid, 'PERMITIDO', 'Acceso autorizado', usuario_id);
 
       broadcastToWeb('access_event', {
         device_id,
-        uid_hex,
+        uid_hex: normalizedUid,
         usuario_id,
         nombre,
         apellido,
@@ -298,11 +304,11 @@ router.post('/validate', async (req: Request, res: Response) => {
       return;
     }
 
-    safeInsertLog(device_id, uid_hex, 'DENEGADO', 'Sin permiso en este horario/dispositivo', usuario_id);
+    safeInsertLog(device_id, normalizedUid, 'DENEGADO', 'Sin permiso en este horario/dispositivo', usuario_id);
 
     broadcastToWeb('access_event', {
       device_id,
-      uid_hex,
+      uid_hex: normalizedUid,
       usuario_id,
       nombre,
       apellido,
@@ -334,7 +340,7 @@ router.get('/offline-sync', async (req: Request, res: Response) => {
   try {
     const result = await pool.query(
       `SELECT
-         c.uid_hex,
+         c.uid_hex: normalizedUid,
          c.usuario_id,
          u.nombre,
          u.apellido,
@@ -353,7 +359,7 @@ router.get('/offline-sync', async (req: Request, res: Response) => {
        WHERE p.dispositivo_id = $1
          AND p.activo = TRUE
          AND p.fecha_limite >= CURRENT_TIMESTAMP
-       GROUP BY c.uid_hex, c.usuario_id, u.nombre, u.apellido
+       GROUP BY REGEXP_REPLACE(UPPER(c.uid_hex), '[^0-9A-F]', '', 'g'), c.usuario_id, u.nombre, u.apellido
        ORDER BY c.uid_hex`,
       [deviceId]
     );

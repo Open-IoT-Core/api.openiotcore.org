@@ -66,7 +66,7 @@ puede crear operadores adicionales en `POST /api/v1/users`.
 
 El panel incluye un asistente basado en DeepSeek. Configura `DEEPSEEK_API_KEY` en el `.env` del backend (y opcionalmente `DEEPSEEK_MODEL`, por defecto `deepseek-flash`). La clave nunca se expone al navegador. En Docker Compose, las variables del `.env` se pasan al contenedor del backend.
 
-`POST /api/v1/assistant/chat` recibe `{ "message": "¿En qué horario hay más entradas?", "history": [] }` y requiere JWT. El asistente analiza estadísticas de los últimos 90 días y responde en lenguaje natural. Por seguridad, todas las consultas se filtran en SQL por `dispositivos_cerradura.propietario_id = usuario autenticado`: no incluye cerraduras compartidas mediante permisos ni dispositivos de otros propietarios. El modelo no genera ni ejecuta SQL y esta función no controla las cerraduras. Los datos enviados a DeepSeek omiten UID RFID, MAC e IP.
+`POST /api/v1/assistant/chat` recibe `{ "message": "¿En qué horario hay más entradas?", "history": [] }` y requiere JWT. El asistente analiza estadísticas de los últimos 90 días y responde en lenguaje natural. Por seguridad, todas las consultas se filtran en SQL por `dispositivos_cerradura.propietario_id = usuario autenticado`: no incluye cerraduras compartidas mediante permisos ni dispositivos de otros propietarios. El modelo no genera ni ejecuta SQL y esta función no controla las cerraduras. Para responder preguntas como quién tuvo más accesos, se envían a DeepSeek nombres de usuarios, nombres/ubicaciones de cerraduras propias y estadísticas de accesos del periodo. Se omiten UID RFID, MAC e IP.
 
 Filtros disponibles en `/api/v1/logs` (y `/export`): `desde`, `hasta`
 (timestamps ISO), `evento`, `dispositivo_id`, `uid`, `pagina`, `limite`.

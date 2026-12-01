@@ -358,7 +358,7 @@ router.get('/offline-sync', async (req: Request, res: Response) => {
                'hora_inicio', '00:00:00',
                'hora_fin', '23:59:59',
                'dias_semana', ARRAY[1,2,3,4,5,6,7],
-               'fecha_limite', '2099-12-31T23:59:59Z'
+               'fecha_limite', TO_CHAR(c.expira_en AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS') || 'Z'
              )
            )
            ELSE JSON_AGG(

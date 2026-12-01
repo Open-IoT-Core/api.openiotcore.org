@@ -26,8 +26,8 @@ router.post('/claim-by-code', requireAuth, async (req: Request, res: Response) =
   const nombre = String(req.body.nombre || '').trim();
   const userId = req.usuario?.id;
 
-  if (!pairingCode) {
-    res.status(400).json({ error: 'El código de vinculación es obligatorio' });
+  if (!pairingCode || !/^[A-Z0-9-]{6,24}$/.test(pairingCode)) {
+    res.status(400).json({ error: 'Introduce un código de vinculación válido' });
     return;
   }
   if (!nombre || nombre.length < 2 || nombre.length > 100) {
@@ -184,6 +184,10 @@ router.post('/register', requireAuth, async (req: Request, res: Response) => {
 
   if (!id || !ubicacion || !zona_piso || !direccion_ip || !mac_address) {
     res.status(400).json({ error: 'id, ubicacion, zona_piso, direccion_ip y mac_address son obligatorios' });
+    return;
+  }
+  if (nombre != null && nombre !== '' && (typeof nombre !== 'string' || nombre.trim().length < 2 || nombre.trim().length > 100)) {
+    res.status(400).json({ error: 'El nombre de la puerta debe tener entre 2 y 100 caracteres' });
     return;
   }
 
@@ -405,6 +409,11 @@ router.post('/', requireAuth, requireRole('ADMIN'), async (req: Request, res: Re
 router.put('/:id', requireAuth, async (req: Request, res: Response) => {
   const { nombre, ubicacion, zona_piso, direccion_ip, estado_conexion } = req.body;
   const userId = req.usuario?.id;
+
+  if (nombre != null && (typeof nombre !== 'string' || nombre.trim().length < 2 || nombre.trim().length > 100)) {
+    res.status(400).json({ error: 'El nombre de la puerta debe tener entre 2 y 100 caracteres' });
+    return;
+  }
 
   try {
     const devCheck = await pool.query(`SELECT propietario_id FROM dispositivos_cerradura WHERE id = $1`, [req.params.id]);

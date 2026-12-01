@@ -64,6 +64,10 @@ router.post('/chat', async (req: Request, res: Response) => {
         }))
     : [];
 
+  let upstreamController: AbortController | null = null;
+  let upstreamTimeout: ReturnType<typeof setTimeout> | null = null;
+  let abortOnDisconnect: (() => void) | null = null;
+
   try {
     // La IA solo recibe dispositivos donde el usuario autenticado es propietario.
     // No se incluyen puertas accesibles mediante permisos compartidos.
@@ -217,6 +221,13 @@ router.post('/chat', async (req: Request, res: Response) => {
     ].join('\n');
 
     const model = process.env.DEEPSEEK_MODEL || 'deepseek-flash';
+    upstreamController = new AbortController();
+    upstreamTimeout = setTimeout(() => upstreamController?.abort(), 90000);
+    abortOnDisconnect = () => {
+      if (!res.writableEnded) upstreamController?.abort();
+    };
+    res.on('close', abortOnDisconnect);
+
     const deepseekResponse = await fetch('https://api.deepseek.com/chat/completions', {
       method: 'POST',
       headers: {
@@ -234,7 +245,7 @@ router.post('/chat', async (req: Request, res: Response) => {
         max_tokens: 900,
         stream: true,
       }),
-      signal: AbortSignal.timeout(90000),
+      signal: upstreamController.signal,
     });
 
     if (!deepseekResponse.ok) {
@@ -337,6 +348,9 @@ router.post('/chat', async (req: Request, res: Response) => {
 
     const status = err?.name === 'TimeoutError' || err?.name === 'AbortError' ? 504 : 500;
     res.status(status).json({ error: message });
+  } finally {
+    if (upstreamTimeout) clearTimeout(upstreamTimeout);
+    if (abortOnDisconnect) res.off('close', abortOnDisconnect);
   }
 });
 

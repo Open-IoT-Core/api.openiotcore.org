@@ -40,6 +40,30 @@ La última etapa se enfocó en el modelo Random Forest Regressor para estimar la
 | In Review / Testing | Cambios pendientes de revisión, pruebas o validación. |
 | Done | Trabajo que cumple la definición de terminado. |
 
+## Tareas del tablero
+
+Las tareas están cargadas como issues para poder seguir cada una por separado:
+
+### Sprint 1 — 21 puntos
+- [TASK-001 — Preparar la base de datos y las reglas de acceso](https://github.com/Open-IoT-Core/api.openiotcore.org/issues/1) · 5 pts
+- [TASK-002 — Ordenar la API con arquitectura hexagonal](https://github.com/Open-IoT-Core/api.openiotcore.org/issues/2) · 8 pts
+- [TASK-003 — Guardar credenciales y eventos en la memoria del ESP32](https://github.com/Open-IoT-Core/api.openiotcore.org/issues/3) · 8 pts
+
+### Sprint 2 — 26 puntos
+- [TASK-004 — Leer tarjetas RFID y validar el acceso desde el ESP32](https://github.com/Open-IoT-Core/api.openiotcore.org/issues/4) · 8 pts
+- [TASK-005 — Enviar al servidor los eventos guardados sin conexión](https://github.com/Open-IoT-Core/api.openiotcore.org/issues/5) · 8 pts
+- [TASK-006 — Integrar los relés, LEDs y buzzer sin afectar al ESP32](https://github.com/Open-IoT-Core/api.openiotcore.org/issues/6) · 10 pts
+
+### Sprint 3 — 21 puntos
+- [TASK-007 — Permitir el acceso al panel con usuario y contraseña](https://github.com/Open-IoT-Core/api.openiotcore.org/issues/7) · 5 pts
+- [TASK-008 — Crear el panel para administrar puertas y tarjetas](https://github.com/Open-IoT-Core/api.openiotcore.org/issues/8) · 8 pts
+- [TASK-009 — Consultar y exportar el historial de accesos](https://github.com/Open-IoT-Core/api.openiotcore.org/issues/9) · 8 pts
+
+### Sprint 4 — 20 puntos
+- [TASK-010 — Predecir la latencia de autenticación con Random Forest](https://github.com/Open-IoT-Core/api.openiotcore.org/issues/10) · 8 pts
+- [TASK-011 — Probar el sistema con carga, cortes de red y escenarios de seguridad](https://github.com/Open-IoT-Core/api.openiotcore.org/issues/11) · 7 pts
+- [TASK-012 — Preparar los servicios para desplegarlos con Docker](https://github.com/Open-IoT-Core/api.openiotcore.org/issues/13) · 5 pts
+
 ## Definition of Done
 
 Para considerar una tarea terminada, debe cumplir estos puntos:

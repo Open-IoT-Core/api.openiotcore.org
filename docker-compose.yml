@@ -27,6 +27,8 @@ services:
       DB_PASSWORD: cambia_esto
       DB_NAME: control_acceso_db
       PORT: 4000
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-flash}
     depends_on:
       - postgres_db
 

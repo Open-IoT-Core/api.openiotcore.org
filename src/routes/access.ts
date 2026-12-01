@@ -417,8 +417,16 @@ router.get('/offline-sync', async (req: Request, res: Response) => {
       total_credenciales: rows.length,
       credenciales_autorizadas: rows,
     });
-  } catch (err) {
-    console.error('[ACCESS] Error en sincronización offline:', err);
+  } catch (err: any) {
+    // Registrar los campos de diagnóstico de PostgreSQL para aislar errores
+    // de esquema/datos sin exponer detalles internos al ESP32.
+    console.error('[ACCESS] Error en sincronización offline:', {
+      message: err?.message,
+      code: err?.code,
+      detail: err?.detail,
+      hint: err?.hint,
+      position: err?.position,
+    });
     res.status(500).json({ error: 'Error al generar paquete de sincronización offline' });
   }
 });

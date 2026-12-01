@@ -51,10 +51,16 @@ un JWT:
 Authorization: Bearer <token>
 ```
 
-El token se obtiene en `POST /api/v1/auth/login` y solo funciona para
-usuarios creados con contraseña (rol `ADMIN` u `OPERADOR`). El primer admin se
-crea con `npm run create-admin` (ver arriba); desde el Dashboard, un `ADMIN`
-puede crear operadores adicionales en `POST /api/v1/users`.
+El token se obtiene en `POST /api/v1/auth/login`. En una instalación sin
+administradores, la primera cuenta activa con contraseña se convierte en
+`ADMIN` automáticamente, incluso si ya estaba registrada como `USUARIO`;
+basta con volver a iniciar sesión. Esta promoción solo ocurre si todavía no
+existe ningún administrador y no puede solicitarse enviando un rol desde el
+navegador. Los registros públicos posteriores se crean siempre como `USUARIO`.
+
+Como alternativa para preparar el primer administrador manualmente, usa
+`npm run create-admin -- correo clave nombre apellido`. Desde el Dashboard,
+un `ADMIN` puede crear personas adicionales en `POST /api/v1/users`.
 
 ## Endpoints
 

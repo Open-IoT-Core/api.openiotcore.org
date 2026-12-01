@@ -1,5 +1,4 @@
 import { Router, Request, Response } from 'express';
-import crypto from 'crypto';
 import pool from '../config/db';
 import { broadcastToWeb } from '../websocket/server';
 
@@ -7,7 +6,7 @@ const router = Router();
 
 /**
  * POST /api/v1/access/announce-pairing
- * Endpoint público llamado por la ESP32 al conectarse para anunciar su código de vinculación.
+ * Endpoint público llamado por la ESP32 al conectarse para anunciar su código temporal.
  */
 /**
  * POST /api/v1/access/announce-pairing

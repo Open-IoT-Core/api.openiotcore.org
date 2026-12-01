@@ -8,7 +8,7 @@ La planificación de sprints, puntos, tareas y Definition of Done está en [`doc
 ## Puesta en marcha (local, con Docker)
 
 ```bash
-cp .env.example .env        # y edita JWT_SECRET, contraseñas, etc.
+cp .env.example .env        # configura JWT_SECRET y DEEPSEEK_API_KEY, entre otros
 docker compose up -d        # levanta PostgreSQL + la API
 npm install                 # solo si vas a correr scripts fuera del contenedor
 npm run create-admin -- admin@openiotcore.org "unaClaveSegura123" Ada Lovelace
@@ -64,7 +64,7 @@ puede crear operadores adicionales en `POST /api/v1/users`.
 
 ## Asistente IA
 
-El panel incluye un asistente basado en DeepSeek. Configura `DEEPSEEK_API_KEY` en el `.env` del backend (y opcionalmente `DEEPSEEK_MODEL`, por defecto `deepseek-flash`). La clave nunca se expone al navegador.
+El panel incluye un asistente basado en DeepSeek. Configura `DEEPSEEK_API_KEY` en el `.env` del backend (y opcionalmente `DEEPSEEK_MODEL`, por defecto `deepseek-flash`). La clave nunca se expone al navegador. En Docker Compose, las variables del `.env` se pasan al contenedor del backend.
 
 `POST /api/v1/assistant/chat` recibe `{ "message": "¿En qué horario hay más entradas?", "history": [] }` y requiere JWT. El asistente analiza estadísticas de los últimos 90 días y responde en lenguaje natural. Por seguridad, todas las consultas se filtran en SQL por `dispositivos_cerradura.propietario_id = usuario autenticado`: no incluye cerraduras compartidas mediante permisos ni dispositivos de otros propietarios. El modelo no genera ni ejecuta SQL y esta función no controla las cerraduras. Los datos enviados a DeepSeek omiten UID RFID, MAC e IP.
 

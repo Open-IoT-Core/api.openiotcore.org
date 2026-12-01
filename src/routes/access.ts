@@ -245,7 +245,7 @@ router.post('/validate', async (req: Request, res: Response) => {
       )
       SELECT
         NOT EXISTS (
-          SELECT 1 FROM permisos WHERE usuario_id = $1
+          SELECT 1 FROM permisos WHERE usuario_id = $1 AND dispositivo_id = $2
         )
         OR EXISTS (
           SELECT 1
@@ -352,7 +352,9 @@ router.get('/offline-sync', async (req: Request, res: Response) => {
          CASE
            -- Sin ninguna política configurada para la persona: acceso 24/7.
            WHEN NOT EXISTS (
-             SELECT 1 FROM permisos configured WHERE configured.usuario_id = c.usuario_id
+             SELECT 1 FROM permisos configured
+             WHERE configured.usuario_id = c.usuario_id
+               AND configured.dispositivo_id = $1
            ) THEN JSON_BUILD_ARRAY(
              JSON_BUILD_OBJECT(
                'hora_inicio', '00:00:00',
@@ -383,7 +385,9 @@ router.get('/offline-sync', async (req: Request, res: Response) => {
          AND (
            p.id IS NOT NULL
            OR NOT EXISTS (
-             SELECT 1 FROM permisos configured WHERE configured.usuario_id = c.usuario_id
+             SELECT 1 FROM permisos configured
+             WHERE configured.usuario_id = c.usuario_id
+               AND configured.dispositivo_id = $1
            )
          )
        GROUP BY c.uid_hex, c.usuario_id, u.nombre, u.apellido

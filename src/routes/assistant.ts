@@ -232,9 +232,9 @@ router.post('/chat', async (req: Request, res: Response) => {
         ],
         temperature: 0.2,
         max_tokens: 900,
-        stream: false,
+        stream: true,
       }),
-      signal: AbortSignal.timeout(30000),
+      signal: AbortSignal.timeout(90000),
     });
 
     if (!deepseekResponse.ok) {
@@ -244,19 +244,80 @@ router.post('/chat', async (req: Request, res: Response) => {
       return;
     }
 
-    const completion: any = await deepseekResponse.json();
-    const answer = completion?.choices?.[0]?.message?.content;
-
-    if (typeof answer !== 'string' || !answer.trim()) {
-      res.status(502).json({ error: 'DeepSeek devolvió una respuesta vacía. Inténtalo de nuevo.' });
+    if (!deepseekResponse.body) {
+      res.status(502).json({ error: 'DeepSeek no devolvió un flujo de respuesta.' });
       return;
     }
 
-    res.json({
-      answer: answer.trim(),
-      model: completion.model || model,
-      period_days: WINDOW_DAYS,
+    // SSE evita que el navegador espere a que DeepSeek termine toda la respuesta.
+    res.status(200).set({
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      'Connection': 'keep-alive',
+      'X-Accel-Buffering': 'no',
     });
+    res.flushHeaders?.();
+
+    const sendEvent = (event: string, data: any) => {
+      if (!res.writableEnded) {
+        res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      }
+    };
+
+    sendEvent('meta', { model, period_days: WINDOW_DAYS });
+
+    const reader = deepseekResponse.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let completed = false;
+
+    while (!completed) {
+      const chunk = await reader.read();
+      buffer += decoder.decode(chunk.value || new Uint8Array(), { stream: !chunk.done });
+
+      let lineBreak = buffer.indexOf('\n');
+      while (lineBreak !== -1) {
+        const line = buffer.slice(0, lineBreak).trim();
+        buffer = buffer.slice(lineBreak + 1);
+
+        if (line.startsWith('data:')) {
+          const payload = line.slice(5).trim();
+
+          if (payload === '[DONE]') {
+            sendEvent('done', { ok: true });
+            completed = true;
+            break;
+          }
+
+          if (payload) {
+            try {
+              const part: any = JSON.parse(payload);
+              const token = part?.choices?.[0]?.delta?.content;
+              if (typeof token === 'string' && token.length > 0) {
+                sendEvent('token', { content: token });
+              }
+
+              if (part?.error) {
+                throw new Error(part.error.message || 'Error devuelto por DeepSeek');
+              }
+            } catch (parseError: any) {
+              if (parseError instanceof SyntaxError) {
+                console.warn('[ASSISTANT] Se ignoró un fragmento SSE inválido.');
+              } else {
+                throw parseError;
+              }
+            }
+          }
+        }
+
+        lineBreak = buffer.indexOf('\n');
+      }
+
+      if (chunk.done) break;
+    }
+
+    if (!completed) sendEvent('done', { ok: true });
+    res.end();
   } catch (err: any) {
     if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
       res.status(504).json({ error: 'La consulta tardó demasiado. Vuelve a intentarlo.' });

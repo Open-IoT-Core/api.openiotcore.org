@@ -1303,7 +1303,10 @@ bool validarConAPI(const String& uid, bool& accessGranted, String& nombreUsuario
 
     accessGranted = resDoc["access_granted"] | false;
     const char* nom = resDoc["nombre"] | "";
+    const char* reason = resDoc["reason"] | "Motivo no disponible";
     nombreUsuario = String(nom);
+    Serial.printf("[API] Resultado de validación: %s (%s)\\n",
+                  accessGranted ? "PERMITIDO" : "DENEGADO", reason);
 
     // Las validaciones REST no se copian como permiso offline permanente.
     // Solo el paquete completo de offline-sync contiene días, horas y vencimiento.

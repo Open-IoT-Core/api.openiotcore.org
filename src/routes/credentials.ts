@@ -79,32 +79,12 @@ router.post('/', async (req: Request, res: Response) => {
 
     broadcastToWeb('sync_credentials', { accion: 'VINCULAR_CREDENCIAL', uid_hex: normalizedUid });
 
-    // Si la persona no tiene ninguna política de horario, su tarjeta es 24/7
-    // en todos los lectores. Si ya tiene políticas, sincronizar los lectores
-    // asociados a esas políticas (incluidos los pausados, para limpiar cachés).
-    try {
-      const devRes = await pool.query(
-        `SELECT DISTINCT dispositivo_id FROM permisos WHERE usuario_id = $1`,
-        [usuario_id]
-      );
-
-      if (devRes.rows.length === 0) {
-        broadcastToAllDevices('CARD_LINKED', {
-          uid_hex: normalizedUid,
-          usuario_id
-        });
-      } else {
-        devRes.rows.forEach((r) => {
-          notifyDeviceSync(r.dispositivo_id, {
-            action: 'CARD_LINKED',
-            uid_hex: normalizedUid,
-            usuario_id
-          });
-        });
-      }
-    } catch (syncErr) {
-      console.warn('[CREDENTIALS] No se pudo notificar la sincronización RFID:', syncErr);
-    }
+    // La política por defecto se evalúa por lector. Sincronizar todos los
+    // dispositivos para que el nuevo UID aparezca donde no tenga horario definido.
+    broadcastToAllDevices('CARD_LINKED', {
+      uid_hex: normalizedUid,
+      usuario_id
+    });
 
     res.status(201).json(result.rows[0]);
   } catch (err: any) {

@@ -125,178 +125,10 @@ void syncOfflineCredentials();
 void vaciarColaEventosOffline();
 void cargarColaEventosPersistida();
 void confirmarColaEventos(JsonArray eventIds);
-String claveEventoCola(int index) {
-  return "e" + String(index);
-}
-
-void cargarColaEventosPersistida() {
-  numEventosOffline = 0;
-  uint8_t guardados = eventQueuePrefs.getUChar("count", 0);
-  if (guardados > MAX_OFFLINE_EVENTS) guardados = MAX_OFFLINE_EVENTS;
-
-  for (int i = 0; i < guardados; i++) {
-    String key = claveEventoCola(i);
-    String raw = eventQueuePrefs.getString(key.c_str(), "");
-    if (raw.length() == 0) continue;
-
-    DynamicJsonDocument doc(384);
-    if (deserializeJson(doc, raw)) {
-      Serial.printf("[OFFLINE-QUEUE] Registro NVS %d dañado; se omite.\\n", i);
-      continue;
-    }
-
-    const char* eventId = doc["event_id"] | "";
-    const char* uid = doc["uid_hex"] | "";
-    const char* evento = doc["evento"] | "";
-    const char* razon = doc["razon"] | "";
-
-    if (!eventId[0] || !uid[0] || !evento[0]) continue;
-
-    colaEventos[numEventosOffline].eventId = String(eventId);
-    colaEventos[numEventosOffline].uid = String(uid);
-    colaEventos[numEventosOffline].evento = String(evento);
-    colaEventos[numEventosOffline].razon = String(razon);
-    colaEventos[numEventosOffline].timestampEpoch = doc["timestamp_epoch"] | 0ULL;
-    numEventosOffline++;
-  }
-
-  Serial.printf("[OFFLINE-QUEUE] Recuperados %d eventos pendientes desde NVS.\\n", numEventosOffline);
-}
-
-void encolarEventoOffline(const String& uid, const String& evento, const String& razon) {
-  if (numEventosOffline >= MAX_OFFLINE_EVENTS) {
-    Serial.println("[OFFLINE-QUEUE] Cola llena. No se puede persistir otro evento; revisar conexión.");
-    return;
-  }
-
-  char randomHex[17];
-  snprintf(
-    randomHex,
-    sizeof(randomHex),
-    "%08lx%08lx",
-    (unsigned long)esp_random(),
-    (unsigned long)esp_random()
-  );
-
-  EventoOffline nuevo;
-  nuevo.eventId = deviceId + "-" + String(randomHex);
-  nuevo.uid = uid;
-  nuevo.uid.toUpperCase();
-  nuevo.evento = evento;
-  nuevo.razon = razon;
-  time_t now = time(nullptr);
-  nuevo.timestampEpoch = (now > 1700000000) ? (uint64_t)now : 0ULL;
-
-  StaticJsonDocument<384> doc;
-  doc["event_id"] = nuevo.eventId;
-  doc["uid_hex"] = nuevo.uid;
-  doc["evento"] = nuevo.evento;
-  doc["razon"] = nuevo.razon;
-  if (nuevo.timestampEpoch > 0) doc["timestamp_epoch"] = nuevo.timestampEpoch;
-
-  String serialized;
-  serializeJson(doc, serialized);
-
-  String key = claveEventoCola(numEventosOffline);
-  if (eventQueuePrefs.putString(key.c_str(), serialized) == 0) {
-    Serial.println("[OFFLINE-QUEUE] No se pudo escribir el evento en NVS.");
-    return;
-  }
-
-  if (eventQueuePrefs.putUChar("count", (uint8_t)(numEventosOffline + 1)) == 0) {
-    eventQueuePrefs.remove(key.c_str());
-    Serial.println("[OFFLINE-QUEUE] No se pudo actualizar el contador NVS.");
-    return;
-  }
-
-  colaEventos[numEventosOffline] = nuevo;
-  numEventosOffline++;
-
-  Serial.printf(
-    "[OFFLINE-QUEUE] Evento persistido (%d/%d): %s %s\\n",
-    numEventosOffline,
-    MAX_OFFLINE_EVENTS,
-    nuevo.uid.c_str(),
-    nuevo.evento.c_str()
-  );
-}
-
-void confirmarColaEventos(JsonArray eventIds) {
-  if (numEventosOffline == 0 || eventIds.isNull()) return;
-
-  bool todosConfirmados = true;
-  for (int i = 0; i < numEventosOffline; i++) {
-    bool encontrado = false;
-    for (JsonVariant idValue : eventIds) {
-      const char* confirmedId = idValue.as<const char*>();
-      if (confirmedId && colaEventos[i].eventId == String(confirmedId)) {
-        encontrado = true;
-        break;
-      }
-    }
-    if (!encontrado) {
-      todosConfirmados = false;
-      break;
-    }
-  }
-
-  // El backend procesa el lote en una sola transacción: se limpia la cola
-  // completa únicamente cuando confirma todos los identificadores pendientes.
-  if (!todosConfirmados) {
-    Serial.println("[WS-ACK] ACK parcial o incompleto. Se conserva la cola para reintentar.");
-    envioColaEnCurso = false;
-    return;
-  }
-
-  eventQueuePrefs.clear();
-  eventQueuePrefs.putUChar("count", 0);
-  numEventosOffline = 0;
-  envioColaEnCurso = false;
-  Serial.println("[WS-ACK] Backend confirmó el COMMIT. Cola NVS vaciada.");
-}
-
-void vaciarColaEventosOffline() {
-  if (numEventosOffline == 0 || !webSocket.isConnected()) return;
-
-  // Si se perdió el ACK, reintenta el mismo lote. El backend deduplica por event_id.
-  if (envioColaEnCurso) {
-    if (millis() - ultimoEnvioCola < 7000) return;
-    Serial.println("[OFFLINE-QUEUE] Timeout esperando ACK; se reintentará el lote.");
-    envioColaEnCurso = false;
-  }
-
-  DynamicJsonDocument doc(8192);
-  doc["event"] = "offline_events_batch";
-  JsonArray eventsArr = doc.createNestedArray("events");
-
-  for (int i = 0; i < numEventosOffline; i++) {
-    JsonObject evObj = eventsArr.createNestedObject();
-    evObj["event_id"] = colaEventos[i].eventId;
-    evObj["uid_hex"] = colaEventos[i].uid;
-    evObj["evento"] = colaEventos[i].evento;
-    evObj["razon"] = colaEventos[i].razon;
-    if (colaEventos[i].timestampEpoch > 0) {
-      evObj["timestamp_epoch"] = colaEventos[i].timestampEpoch;
-    }
-  }
-
-  String payload;
-  if (serializeJson(doc, payload) == 0) {
-    Serial.println("[OFFLINE-QUEUE] Error serializando lote. Se conserva en NVS.");
-    return;
-  }
-
-  if (webSocket.sendTXT(payload)) {
-    envioColaEnCurso = true;
-    ultimoEnvioCola = millis();
-    Serial.printf("[OFFLINE-QUEUE] Enviado lote de %d eventos; esperando ACK del servidor.\\n", numEventosOffline);
-  } else {
-    Serial.println("[OFFLINE-QUEUE] No se pudo enviar por WebSocket. Se conserva en NVS.");
-  }
-}
-
+void encolarEventoOffline(const String& uid, const String& evento, const String& razon);
 void eliminarDeCacheLocal(const String& uid);
 void actualizarCacheLocal(const String& uid, bool permitido, const String& nombreUsuario = "");
+bool consultarCacheLocal(const String& uid, String& nombreUsuario);void actualizarCacheLocal(const String& uid, bool permitido, const String& nombreUsuario = "");
 bool consultarCacheLocal(const String& uid, String& nombreUsuario);
 
 // ============================================================
@@ -964,49 +796,171 @@ bool conectarWifi() {
 // ============================================================
 // CACHÉ OFFLINE Y COLA DE EVENTOS
 // ============================================================
-void encolarEventoOffline(const String& uid, const String& evento, const String& razon) {
-  if (numEventosOffline < MAX_OFFLINE_EVENTS) {
-    colaEventos[numEventosOffline].uid = uid;
-    colaEventos[numEventosOffline].evento = evento;
-    colaEventos[numEventosOffline].razon = razon;
-    colaEventos[numEventosOffline].timestamp = millis();
-    numEventosOffline++;
-  } else {
-    // Si la cola está llena, descartar el más antiguo (FIFO circular)
-    for (int i = 0; i < MAX_OFFLINE_EVENTS - 1; i++) {
-      colaEventos[i] = colaEventos[i + 1];
+String claveEventoCola(int index) {
+  return "e" + String(index);
+}
+
+void cargarColaEventosPersistida() {
+  numEventosOffline = 0;
+  uint8_t guardados = eventQueuePrefs.getUChar("count", 0);
+  if (guardados > MAX_OFFLINE_EVENTS) guardados = MAX_OFFLINE_EVENTS;
+
+  for (int i = 0; i < guardados; i++) {
+    String key = claveEventoCola(i);
+    String raw = eventQueuePrefs.getString(key.c_str(), "");
+    if (raw.length() == 0) continue;
+
+    DynamicJsonDocument doc(384);
+    if (deserializeJson(doc, raw)) {
+      Serial.printf("[OFFLINE-QUEUE] Registro NVS %d dañado; se omite.\n", i);
+      continue;
     }
-    colaEventos[MAX_OFFLINE_EVENTS - 1].uid = uid;
-    colaEventos[MAX_OFFLINE_EVENTS - 1].evento = evento;
-    colaEventos[MAX_OFFLINE_EVENTS - 1].razon = razon;
-    colaEventos[MAX_OFFLINE_EVENTS - 1].timestamp = millis();
+
+    const char* eventId = doc["event_id"] | "";
+    const char* uid = doc["uid_hex"] | "";
+    const char* evento = doc["evento"] | "";
+    const char* razon = doc["razon"] | "";
+
+    if (!eventId[0] || !uid[0] || !evento[0]) continue;
+
+    colaEventos[numEventosOffline].eventId = String(eventId);
+    colaEventos[numEventosOffline].uid = String(uid);
+    colaEventos[numEventosOffline].evento = String(evento);
+    colaEventos[numEventosOffline].razon = String(razon);
+    colaEventos[numEventosOffline].timestampEpoch = doc["timestamp_epoch"] | 0ULL;
+    numEventosOffline++;
   }
-  Serial.printf("[OFFLINE-QUEUE] Evento registrado en cola local (%d pendientes): %s %s\n", numEventosOffline, uid.c_str(), evento.c_str());
+
+  Serial.printf("[OFFLINE-QUEUE] Recuperados %d eventos pendientes desde NVS.\n", numEventosOffline);
+}
+
+void encolarEventoOffline(const String& uid, const String& evento, const String& razon) {
+  if (numEventosOffline >= MAX_OFFLINE_EVENTS) {
+    Serial.println("[OFFLINE-QUEUE] Cola llena. No se puede persistir otro evento; revisar conexión.");
+    return;
+  }
+
+  char randomHex[17];
+  snprintf(
+    randomHex,
+    sizeof(randomHex),
+    "%08lx%08lx",
+    (unsigned long)esp_random(),
+    (unsigned long)esp_random()
+  );
+
+  EventoOffline nuevo;
+  nuevo.eventId = deviceId + "-" + String(randomHex);
+  nuevo.uid = uid;
+  nuevo.uid.toUpperCase();
+  nuevo.evento = evento;
+  nuevo.razon = razon;
+  time_t now = time(nullptr);
+  nuevo.timestampEpoch = (now > 1700000000) ? (uint64_t)now : 0ULL;
+
+  StaticJsonDocument<384> doc;
+  doc["event_id"] = nuevo.eventId;
+  doc["uid_hex"] = nuevo.uid;
+  doc["evento"] = nuevo.evento;
+  doc["razon"] = nuevo.razon;
+  if (nuevo.timestampEpoch > 0) doc["timestamp_epoch"] = nuevo.timestampEpoch;
+
+  String serialized;
+  serializeJson(doc, serialized);
+
+  String key = claveEventoCola(numEventosOffline);
+  if (eventQueuePrefs.putString(key.c_str(), serialized) == 0) {
+    Serial.println("[OFFLINE-QUEUE] No se pudo escribir el evento en NVS.");
+    return;
+  }
+
+  if (eventQueuePrefs.putUChar("count", (uint8_t)(numEventosOffline + 1)) == 0) {
+    eventQueuePrefs.remove(key.c_str());
+    Serial.println("[OFFLINE-QUEUE] No se pudo actualizar el contador NVS.");
+    return;
+  }
+
+  colaEventos[numEventosOffline] = nuevo;
+  numEventosOffline++;
+
+  Serial.printf(
+    "[OFFLINE-QUEUE] Evento persistido (%d/%d): %s %s\n",
+    numEventosOffline,
+    MAX_OFFLINE_EVENTS,
+    nuevo.uid.c_str(),
+    nuevo.evento.c_str()
+  );
+}
+
+void confirmarColaEventos(JsonArray eventIds) {
+  if (numEventosOffline == 0 || eventIds.isNull()) return;
+
+  bool todosConfirmados = true;
+  for (int i = 0; i < numEventosOffline; i++) {
+    bool encontrado = false;
+    for (JsonVariant idValue : eventIds) {
+      const char* confirmedId = idValue.as<const char*>();
+      if (confirmedId && colaEventos[i].eventId == String(confirmedId)) {
+        encontrado = true;
+        break;
+      }
+    }
+    if (!encontrado) {
+      todosConfirmados = false;
+      break;
+    }
+  }
+
+  if (!todosConfirmados) {
+    Serial.println("[WS-ACK] ACK parcial o incompleto. Se conserva la cola para reintentar.");
+    envioColaEnCurso = false;
+    return;
+  }
+
+  eventQueuePrefs.clear();
+  eventQueuePrefs.putUChar("count", 0);
+  numEventosOffline = 0;
+  envioColaEnCurso = false;
+  Serial.println("[WS-ACK] Backend confirmó el COMMIT. Cola NVS vaciada.");
 }
 
 void vaciarColaEventosOffline() {
-  if (numEventosOffline == 0) return;
-  if (!webSocket.isConnected()) return;
+  if (numEventosOffline == 0 || !webSocket.isConnected()) return;
 
-  Serial.printf("[OFFLINE-QUEUE] Vaciando %d eventos pendientes hacia el servidor...\n", numEventosOffline);
+  if (envioColaEnCurso) {
+    if (millis() - ultimoEnvioCola < 7000) return;
+    Serial.println("[OFFLINE-QUEUE] Timeout esperando ACK; se reintentará el lote.");
+    envioColaEnCurso = false;
+  }
 
-  DynamicJsonDocument doc(3072);
+  DynamicJsonDocument doc(8192);
   doc["event"] = "offline_events_batch";
   JsonArray eventsArr = doc.createNestedArray("events");
 
   for (int i = 0; i < numEventosOffline; i++) {
     JsonObject evObj = eventsArr.createNestedObject();
+    evObj["event_id"] = colaEventos[i].eventId;
     evObj["uid_hex"] = colaEventos[i].uid;
     evObj["evento"] = colaEventos[i].evento;
     evObj["razon"] = colaEventos[i].razon;
-    evObj["permitido"] = (colaEventos[i].evento.indexOf("PERMITIDO") >= 0);
+    if (colaEventos[i].timestampEpoch > 0) {
+      evObj["timestamp_epoch"] = colaEventos[i].timestampEpoch;
+    }
   }
 
   String payload;
-  serializeJson(doc, payload);
-  webSocket.sendTXT(payload);
-  Serial.println("[OFFLINE-QUEUE] Lote enviado exitosamente vía WebSocket.");
-  numEventosOffline = 0;
+  if (serializeJson(doc, payload) == 0) {
+    Serial.println("[OFFLINE-QUEUE] Error serializando lote. Se conserva en NVS.");
+    return;
+  }
+
+  if (webSocket.sendTXT(payload)) {
+    envioColaEnCurso = true;
+    ultimoEnvioCola = millis();
+    Serial.printf("[OFFLINE-QUEUE] Enviado lote de %d eventos; esperando ACK del servidor.\n", numEventosOffline);
+  } else {
+    Serial.println("[OFFLINE-QUEUE] No se pudo enviar por WebSocket. Se conserva en NVS.");
+  }
 }
 
 void eliminarDeCacheLocal(const String& uid) {

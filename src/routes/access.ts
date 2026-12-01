@@ -351,7 +351,7 @@ router.get('/offline-sync', async (req: Request, res: Response) => {
          u.apellido,
          CASE
            -- Sin políticas para esta combinación usuario/lector: acceso 24/7.
-           WHEN NOT policy.has_policy THEN JSON_BUILD_ARRAY(
+           WHEN NOT rule_state.has_policy THEN JSON_BUILD_ARRAY(
              JSON_BUILD_OBJECT(
                'hora_inicio', '00:00:00',
                'hora_fin', '23:59:59',
@@ -360,7 +360,7 @@ router.get('/offline-sync', async (req: Request, res: Response) => {
              )
            )
            -- Con política configurada: solo enviar reglas activas y vigentes.
-           ELSE COALESCE(policy.active_rules, '[]'::json)
+           ELSE COALESCE(rule_state.active_rules, '[]'::json)
          END AS reglas
        FROM credenciales c
        JOIN usuarios u
@@ -390,13 +390,13 @@ router.get('/offline-sync', async (req: Request, res: Response) => {
                AND p.activo = TRUE
                AND p.fecha_limite >= CURRENT_TIMESTAMP
            ) AS active_rules
-       ) AS policy
+       ) AS rule_state
        WHERE c.estado = 'ACTIVA'
          AND c.expira_en >= CURRENT_TIMESTAMP
          -- Si sí hay política, pero todas están pausadas/vencidas, no cachear.
          AND (
-           NOT policy.has_policy
-           OR COALESCE(JSON_ARRAY_LENGTH(policy.active_rules), 0) > 0
+           NOT rule_state.has_policy
+           OR COALESCE(JSON_ARRAY_LENGTH(rule_state.active_rules), 0) > 0
          )
        ORDER BY c.uid_hex`,
       [deviceId]

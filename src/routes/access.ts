@@ -243,45 +243,50 @@ router.post('/validate', async (req: Request, res: Response) => {
       WITH reloj AS (
         SELECT CURRENT_TIMESTAMP AT TIME ZONE 'America/Lima' AS hora_local
       )
-      SELECT p.id
-      FROM permisos p
-      CROSS JOIN reloj r
-      WHERE p.usuario_id = $1
-        AND p.dispositivo_id = $2
-        AND p.activo = TRUE
-        AND p.fecha_limite >= CURRENT_TIMESTAMP
-        AND (
-          (
-            p.hora_inicio <= p.hora_fin
-            AND r.hora_local::time BETWEEN p.hora_inicio AND p.hora_fin
-            AND EXTRACT(ISODOW FROM r.hora_local)::smallint = ANY(p.dias_semana)
-          )
-          OR
-          (
-            p.hora_inicio > p.hora_fin
+      SELECT
+        NOT EXISTS (
+          SELECT 1 FROM permisos WHERE usuario_id = $1
+        )
+        OR EXISTS (
+          SELECT 1
+          FROM permisos p
+          CROSS JOIN reloj r
+          WHERE p.usuario_id = $1
+            AND p.dispositivo_id = $2
+            AND p.activo = TRUE
+            AND p.fecha_limite >= CURRENT_TIMESTAMP
             AND (
               (
-                r.hora_local::time >= p.hora_inicio
+                p.hora_inicio <= p.hora_fin
+                AND r.hora_local::time BETWEEN p.hora_inicio AND p.hora_fin
                 AND EXTRACT(ISODOW FROM r.hora_local)::smallint = ANY(p.dias_semana)
               )
               OR
               (
-                r.hora_local::time <= p.hora_fin
+                p.hora_inicio > p.hora_fin
                 AND (
-                  CASE
-                    WHEN EXTRACT(ISODOW FROM r.hora_local)::int = 1 THEN 7
-                    ELSE EXTRACT(ISODOW FROM r.hora_local)::int - 1
-                  END
-                )::smallint = ANY(p.dias_semana)
+                  (
+                    r.hora_local::time >= p.hora_inicio
+                    AND EXTRACT(ISODOW FROM r.hora_local)::smallint = ANY(p.dias_semana)
+                  )
+                  OR
+                  (
+                    r.hora_local::time <= p.hora_fin
+                    AND (
+                      CASE
+                        WHEN EXTRACT(ISODOW FROM r.hora_local)::int = 1 THEN 7
+                        ELSE EXTRACT(ISODOW FROM r.hora_local)::int - 1
+                      END
+                    )::smallint = ANY(p.dias_semana)
+                  )
+                )
               )
             )
-          )
-        )
-      LIMIT 1
+        ) AS permitido
     `;
     const permRes = await pool.query(permQuery, [usuario_id, device_id]);
 
-    if (permRes.rows.length > 0) {
+    if (permRes.rows[0]?.permitido === true) {
       safeInsertLog(device_id, normalizedUid, 'PERMITIDO', 'Acceso autorizado', usuario_id);
 
       broadcastToWeb('access_event', {
@@ -344,22 +349,44 @@ router.get('/offline-sync', async (req: Request, res: Response) => {
          c.usuario_id,
          u.nombre,
          u.apellido,
-         JSON_AGG(
-           JSON_BUILD_OBJECT(
-             'hora_inicio', TO_CHAR(p.hora_inicio, 'HH24:MI:SS'),
-             'hora_fin', TO_CHAR(p.hora_fin, 'HH24:MI:SS'),
-             'dias_semana', p.dias_semana,
-             'fecha_limite', TO_CHAR(p.fecha_limite AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS') || 'Z'
+         CASE
+           -- Sin ninguna política configurada para la persona: acceso 24/7.
+           WHEN NOT EXISTS (
+             SELECT 1 FROM permisos configured WHERE configured.usuario_id = c.usuario_id
+           ) THEN JSON_BUILD_ARRAY(
+             JSON_BUILD_OBJECT(
+               'hora_inicio', '00:00:00',
+               'hora_fin', '23:59:59',
+               'dias_semana', ARRAY[1,2,3,4,5,6,7],
+               'fecha_limite', '2099-12-31T23:59:59Z'
+             )
            )
-           ORDER BY p.hora_inicio, p.hora_fin
-         ) AS reglas
-       FROM permisos p
-       JOIN usuarios u ON u.id = p.usuario_id AND u.estado = 'ACTIVO'
-       JOIN credenciales c ON c.usuario_id = u.id AND c.estado = 'ACTIVA' AND c.expira_en >= CURRENT_TIMESTAMP
-       WHERE p.dispositivo_id = $1
-         AND p.activo = TRUE
-         AND p.fecha_limite >= CURRENT_TIMESTAMP
-       GROUP BY REGEXP_REPLACE(UPPER(c.uid_hex), '[^0-9A-F]', '', 'g'), c.usuario_id, u.nombre, u.apellido
+           ELSE JSON_AGG(
+             JSON_BUILD_OBJECT(
+               'hora_inicio', TO_CHAR(p.hora_inicio, 'HH24:MI:SS'),
+               'hora_fin', TO_CHAR(p.hora_fin, 'HH24:MI:SS'),
+               'dias_semana', p.dias_semana,
+               'fecha_limite', TO_CHAR(p.fecha_limite AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS') || 'Z'
+             )
+             ORDER BY p.hora_inicio, p.hora_fin
+           ) FILTER (WHERE p.id IS NOT NULL)
+         END AS reglas
+       FROM credenciales c
+       JOIN usuarios u ON u.id = c.usuario_id AND u.estado = 'ACTIVO'
+       LEFT JOIN permisos p
+         ON p.usuario_id = c.usuario_id
+        AND p.dispositivo_id = $1
+        AND p.activo = TRUE
+        AND p.fecha_limite >= CURRENT_TIMESTAMP
+       WHERE c.estado = 'ACTIVA'
+         AND c.expira_en >= CURRENT_TIMESTAMP
+         AND (
+           p.id IS NOT NULL
+           OR NOT EXISTS (
+             SELECT 1 FROM permisos configured WHERE configured.usuario_id = c.usuario_id
+           )
+         )
+       GROUP BY c.uid_hex, c.usuario_id, u.nombre, u.apellido
        ORDER BY c.uid_hex`,
       [deviceId]
     );

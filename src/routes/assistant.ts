@@ -319,12 +319,24 @@ router.post('/chat', async (req: Request, res: Response) => {
     if (!completed) sendEvent('done', { ok: true });
     res.end();
   } catch (err: any) {
-    if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
-      res.status(504).json({ error: 'La consulta tardó demasiado. Vuelve a intentarlo.' });
+    const message = err?.name === 'TimeoutError' || err?.name === 'AbortError'
+      ? 'La consulta tardó demasiado. Vuelve a intentarlo.'
+      : 'No se pudo consultar la actividad de tus cerraduras.';
+
+    console.error('[ASSISTANT] Error procesando consulta:', err);
+
+    // Si el streaming ya comenzó, se informa el error por SSE en vez de intentar
+    // cambiar el status HTTP y provocar ERR_HTTP_HEADERS_SENT.
+    if (res.headersSent) {
+      if (!res.writableEnded) {
+        res.write(`event: error\ndata: ${JSON.stringify({ error: message })}\n\n`);
+        res.end();
+      }
       return;
     }
-    console.error('[ASSISTANT] Error procesando consulta:', err);
-    res.status(500).json({ error: 'No se pudo consultar la actividad de tus cerraduras.' });
+
+    const status = err?.name === 'TimeoutError' || err?.name === 'AbortError' ? 504 : 500;
+    res.status(status).json({ error: message });
   }
 });
 

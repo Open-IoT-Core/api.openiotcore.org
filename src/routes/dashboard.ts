@@ -26,7 +26,7 @@ router.get('/summary', async (req: Request, res: Response) => {
     `);
 
     const actividadReciente = await pool.query(`
-      SELECT l.timestamp, d.ubicacion, l.uid_leido, u.nombre, u.apellido, l.evento
+      SELECT l.timestamp, d.nombre AS dispositivo_nombre, d.ubicacion, l.uid_leido, u.nombre, u.apellido, l.evento
       FROM logs_acceso l
       LEFT JOIN dispositivos_cerradura d ON d.id = l.dispositivo_id
       LEFT JOIN usuarios u ON u.id = l.usuario_id

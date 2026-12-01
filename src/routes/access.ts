@@ -343,7 +343,7 @@ router.get('/offline-sync', async (req: Request, res: Response) => {
              'hora_inicio', TO_CHAR(p.hora_inicio, 'HH24:MI:SS'),
              'hora_fin', TO_CHAR(p.hora_fin, 'HH24:MI:SS'),
              'dias_semana', p.dias_semana,
-             'fecha_limite', p.fecha_limite
+             'fecha_limite', TO_CHAR(p.fecha_limite AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS') || 'Z'
            )
            ORDER BY p.hora_inicio, p.hora_fin
          ) AS reglas

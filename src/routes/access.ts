@@ -9,68 +9,90 @@ const router = Router();
  * POST /api/v1/access/announce-pairing
  * Endpoint público llamado por la ESP32 al conectarse para anunciar su código de vinculación.
  */
+/**
+ * POST /api/v1/access/announce-pairing
+ * El ESP32 anuncia una identidad estable (device_id derivado de su MAC)
+ * y un código temporal de un solo uso. Nunca se cambia el propietario si
+ * el dispositivo ya está reclamado.
+ */
 router.post('/announce-pairing', async (req: Request, res: Response) => {
-  const { device_id, pairing_code, mac_address } = req.body;
+  const { device_id, pairing_code, mac_address } = req.body as {
+    device_id?: string; pairing_code?: string; mac_address?: string;
+  };
 
-  if (!device_id || !pairing_code) {
-    res.status(400).json({ error: 'device_id y pairing_code son obligatorios' });
+  const deviceId = String(device_id || '').trim();
+  const pairingCode = String(pairing_code || '').trim().toUpperCase();
+  const mac = String(mac_address || '').trim().toUpperCase();
+
+  if (!deviceId || !pairingCode || !mac) {
+    res.status(400).json({ error: 'device_id, pairing_code y mac_address son obligatorios' });
+    return;
+  }
+  if (!/^[A-Z0-9-]{6,24}$/.test(pairingCode)) {
+    res.status(400).json({ error: 'Formato de código de vinculación inválido' });
     return;
   }
 
   try {
-    const expiraEn = new Date(Date.now() + 60 * 60 * 1000); // 1 hora de vigencia
-
-    await pool.query(
-      `INSERT INTO dispositivos_cerradura (id, ubicacion, mac_address, estado_conexion, ultimo_heartbeat, direccion_ip, codigo_vinculacion, codigo_expira_en)
-       VALUES ($1, 'Pendiente de vinculación', $3, 'ONLINE', CURRENT_TIMESTAMP, $4, $2, $5)
+    const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
+    const result = await pool.query(
+      `INSERT INTO dispositivos_cerradura
+         (id, ubicacion, mac_address, estado_conexion, ultimo_heartbeat, direccion_ip, codigo_vinculacion, codigo_expira_en)
+       VALUES ($1, 'Pendiente de vinculación', $2, 'ONLINE', CURRENT_TIMESTAMP, $3, $4, $5)
        ON CONFLICT (id) DO UPDATE SET
-         codigo_vinculacion = CASE WHEN dispositivos_cerradura.propietario_id IS NULL THEN EXCLUDED.codigo_vinculacion ELSE dispositivos_cerradura.codigo_vinculacion END,
-         codigo_expira_en = CASE WHEN dispositivos_cerradura.propietario_id IS NULL THEN EXCLUDED.codigo_expira_en ELSE dispositivos_cerradura.codigo_expira_en END,
          estado_conexion = 'ONLINE',
          ultimo_heartbeat = CURRENT_TIMESTAMP,
-         direccion_ip = COALESCE($4, dispositivos_cerradura.direccion_ip)`,
-      [device_id, pairing_code, mac_address || null, req.ip, expiraEn]
+         direccion_ip = EXCLUDED.direccion_ip,
+         mac_address = COALESCE(dispositivos_cerradura.mac_address, EXCLUDED.mac_address),
+         codigo_vinculacion = CASE WHEN dispositivos_cerradura.propietario_id IS NULL THEN EXCLUDED.codigo_vinculacion ELSE NULL END,
+         codigo_expira_en = CASE WHEN dispositivos_cerradura.propietario_id IS NULL THEN EXCLUDED.codigo_expira_en ELSE NULL END
+       WHERE dispositivos_cerradura.mac_address IS NULL
+          OR dispositivos_cerradura.mac_address = EXCLUDED.mac_address
+       RETURNING id, propietario_id`,
+      [deviceId, mac, req.ip, pairingCode, expiresAt]
     );
 
-    res.json({
+    if (result.rowCount === 0) {
+      res.status(409).json({ error: 'El identificador ya está asociado a otra dirección MAC' });
+      return;
+    }
+
+    const linked = Boolean(result.rows[0].propietario_id);
+    res.status(200).json({
       ok: true,
-      mensaje: 'Código de vinculación registrado (vigente por 1 hora)',
-      device_id,
-      pairing_code,
-      expira_en: expiraEn,
+      device_id: deviceId,
+      vinculado: linked,
+      pairing_code: linked ? null : pairingCode,
+      expira_en: linked ? null : expiresAt,
     });
-  } catch (err) {
-    console.error('[ACCESS] Error registrando código de vinculación:', err);
-    res.status(500).json({ error: 'Error interno al registrar código de vinculación' });
+  } catch (err: any) {
+    console.error('[ACCESS] Error registrando pairing:', err);
+    if (err.code === '23505') {
+      res.status(409).json({ error: 'El código temporal ya está en uso; genera uno nuevo' });
+      return;
+    }
+    res.status(500).json({ error: 'Error interno al registrar el código de vinculación' });
   }
 });
 
-/**
- * GET /api/v1/access/check-pairing/:id
- * Endpoint público llamado por la ESP32 para consultar si ya fue vinculada.
- */
+/** Estado de vinculación consultado por el ESP32. */
 router.get('/check-pairing/:id', async (req: Request, res: Response) => {
-  const deviceId = req.params.id as string;
   try {
     const result = await pool.query(
-      `SELECT propietario_id, codigo_expira_en FROM dispositivos_cerradura WHERE id = $1`,
-      [deviceId]
+      `SELECT propietario_id, ubicacion FROM dispositivos_cerradura WHERE id = $1`,
+      [req.params.id]
     );
-
     if (result.rows.length === 0) {
       res.status(404).json({ error: 'Dispositivo no registrado' });
       return;
     }
-
-    const row = result.rows[0];
-    const estaVinculado = !!row.propietario_id;
-
     res.json({
-      device_id: deviceId,
-      vinculado: estaVinculado,
-      propietario_id: row.propietario_id,
+      device_id: req.params.id,
+      vinculado: Boolean(result.rows[0].propietario_id),
+      nombre: result.rows[0].ubicacion,
     });
   } catch (err) {
+    console.error('[ACCESS] Error consultando pairing:', err);
     res.status(500).json({ error: 'Error consultando estado de vinculación' });
   }
 });

@@ -329,8 +329,7 @@ const char PORTAL_HTML[] PROGMEM = R"HTML(
       <label for="port">Puerto Backend</label>
       <input type="number" id="port" name="port" value="%API_PORT%">
 
-      <label for="device_id">ID del dispositivo</label>
-      <input type="text" id="device_id" name="device_id" value="%DEVICE_ID%">
+      <p class="small" style="color:#93a3b1;margin-top:12px;">ID único de la puerta: se obtiene automáticamente de la MAC del ESP32 y no debe modificarse.</p>
 
       <button type="submit" id="btn-guardar" disabled>Selecciona una red primero</button>
       <button type="button" class="secundario" id="btn-rescan">Buscar redes de nuevo</button>
@@ -458,7 +457,6 @@ const char PORTAL_HTML[] PROGMEM = R"HTML(
 
 void handlePortalRoot() {
   String html = String(PORTAL_HTML);
-  html.replace("%DEVICE_ID%", deviceId);
   html.replace("%API_HOST%", apiHost);
   html.replace("%API_PORT%", String(apiPort));
   webServer.send(200, "text/html", html);
@@ -505,7 +503,6 @@ void handlePortalScan() {
 void handlePortalSave() {
   String ssid = webServer.arg("ssid");
   String pass = webServer.arg("pass");
-  String devId = webServer.arg("device_id");
   String host  = webServer.arg("host");
   int port    = webServer.arg("port").toInt();
 
@@ -514,7 +511,6 @@ void handlePortalSave() {
 
   cfgPrefs.putString("ssid", ssid);
   cfgPrefs.putString("pass", pass);
-  cfgPrefs.putString("device_id", devId);
   cfgPrefs.putString("host", host);
   cfgPrefs.putInt("port", port);
   cfgPrefs.putBool("configured", true);
@@ -562,9 +558,6 @@ void iniciarPortalCautivo() {
 void anunciarCodigoVinculacion() {
   if (WiFi.status() != WL_CONNECTED) return;
 
-  pairingCode = generarCodigoVinculacion();
-  pairingCodeGeneratedAt = millis();
-
   String cleanHost = apiHost;
   cleanHost.replace("http://", "");
   cleanHost.replace("https://", "");
@@ -577,35 +570,62 @@ void anunciarCodigoVinculacion() {
   }
   url += "/api/v1/access/announce-pairing";
 
-  HTTPClient http;
-  WiFiClientSecure secureClient;
-  bool beginOk = false;
+  // En caso de colisión extremadamente improbable, el backend devuelve 409
+  // con code=PAIRING_CODE_COLLISION y se genera un nuevo código temporal.
+  for (uint8_t intento = 0; intento < 4; intento++) {
+    pairingCode = generarCodigoVinculacion();
+    pairingCodeGeneratedAt = millis();
 
-  if (isSSL) {
-    secureClient.setInsecure();
-    beginOk = http.begin(secureClient, url);
-  } else {
-    beginOk = http.begin(url);
-  }
+    HTTPClient http;
+    WiFiClientSecure secureClient;
+    bool beginOk = false;
 
-  if (beginOk) {
+    if (isSSL) {
+      secureClient.setInsecure();
+      beginOk = http.begin(secureClient, url);
+    } else {
+      beginOk = http.begin(url);
+    }
+
+    if (!beginOk) {
+      Serial.println("[PAIRING] No se pudo iniciar la solicitud HTTP.");
+      return;
+    }
+
     http.addHeader("Content-Type", "application/json");
-    StaticJsonDocument<200> doc;
-    doc["device_id"]    = deviceId;
+    StaticJsonDocument<256> doc;
+    doc["device_id"] = deviceId;
     doc["pairing_code"] = pairingCode;
-    doc["mac_address"]  = WiFi.macAddress();
+    doc["mac_address"] = WiFi.macAddress();
 
     String body;
     serializeJson(doc, body);
-    int code = http.POST(body);
-
-    if (code == 200) {
-      Serial.println("[PAIRING] Código de vinculación registrado en la API: " + pairingCode);
-    } else {
-      Serial.printf("[PAIRING] Error al registrar código: %d\n", code);
-    }
+    int httpCode = http.POST(body);
+    String responseBody = http.getString();
     http.end();
+
+    if (httpCode == 200) {
+      Serial.println("[PAIRING] Código temporal registrado: " + pairingCode);
+      return;
+    }
+
+    if (httpCode == 409) {
+      DynamicJsonDocument errorDoc(256);
+      if (!deserializeJson(errorDoc, responseBody)) {
+        const char* errorCode = errorDoc["code"] | "";
+        if (strcmp(errorCode, "PAIRING_CODE_COLLISION") == 0) {
+          Serial.println("[PAIRING] Colisión de código; generando otro...");
+          continue;
+        }
+      }
+    }
+
+    Serial.printf("[PAIRING] Error al registrar código. HTTP: %d\n", httpCode);
+    Serial.println("[PAIRING] Respuesta: " + responseBody);
+    return;
   }
+
+  Serial.println("[PAIRING] No se pudo reservar un código único tras 4 intentos.");
 }
 
 void verificarEstadoVinculacion() {
@@ -1092,14 +1112,12 @@ void setup() {
   cachePrefs.begin("access_cache", false);
 
   bool configurado = cfgPrefs.getBool("configured", false);
-  deviceId = cfgPrefs.getString("device_id", "");
+  deviceId = "ESP32-" + WiFi.macAddress();
+  deviceId.replace(":", "");
+  cfgPrefs.putString("device_id", deviceId); // Mantener una copia por compatibilidad.
+
   apiHost  = cfgPrefs.getString("host", "api.openiotcore.org");
   apiPort  = cfgPrefs.getInt("port", 443);
-
-  if (deviceId == "") {
-    deviceId = "ESP32-" + WiFi.macAddress();
-    deviceId.replace(":", "");
-  }
 
   if (!configurado) {
     iniciarPortalCautivo();

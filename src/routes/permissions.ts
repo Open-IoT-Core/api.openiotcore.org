@@ -100,8 +100,12 @@ router.post('/', async (req: Request, res: Response) => {
     });
 
     res.status(201).json(result.rows[0]);
-  } catch (err) {
+  } catch (err: any) {
     console.error('[PERMISSIONS] Error al crear:', err);
+    if (err?.code === '23514') {
+      res.status(400).json({ error: 'La hora de inicio y fin deben ser distintas.' });
+      return;
+    }
     res.status(500).json({ error: 'Error al crear el permiso' });
   }
 });
@@ -168,7 +172,12 @@ router.put('/:id', async (req: Request, res: Response) => {
     });
 
     res.json(result.rows[0]);
-  } catch (err) {
+  } catch (err: any) {
+    console.error('[PERMISSIONS] Error al editar:', err);
+    if (err?.code === '23514') {
+      res.status(400).json({ error: 'La hora de inicio y fin deben ser distintas.' });
+      return;
+    }
     res.status(500).json({ error: 'Error al editar el permiso' });
   }
 });

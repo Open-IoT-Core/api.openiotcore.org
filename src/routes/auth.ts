@@ -6,6 +6,7 @@ import pool from '../config/db';
 import { requireAuth } from '../middleware/auth';
 import { authLimiter } from '../middleware/rateLimit';
 import { UserPayload, UserRow } from '../types';
+import { ensureBootstrapAdmin } from '../utils/adminBootstrap';
 
 const router = Router();
 
@@ -15,10 +16,20 @@ const router = Router();
  * Registro público o autoconfigurado de nuevos usuarios / administradores.
  */
 router.post('/register', authLimiter, async (req: Request, res: Response) => {
-  const { nombre, apellido, correo, clave, departamento, rol } = req.body;
+  const body = req.body ?? {};
+  const nombre = typeof body.nombre === 'string' ? body.nombre.trim() : '';
+  const apellido = typeof body.apellido === 'string' ? body.apellido.trim() : '';
+  const correo = typeof body.correo === 'string' ? body.correo.trim().toLowerCase() : '';
+  const departamento = typeof body.departamento === 'string' ? body.departamento.trim() : '';
+  const clave = typeof body.clave === 'string' ? body.clave : '';
 
   if (!nombre || !apellido || !correo || !clave || !departamento) {
-    res.status(400).json({ error: 'nombre, apellido, correo, clave y departamento son obligatorios' });
+    res.status(400).json({ error: 'Nombre, apellido, correo, contraseña y área/departamento son obligatorios' });
+    return;
+  }
+
+  if (nombre.length > 100 || apellido.length > 100 || correo.length > 150 || departamento.length > 80) {
+    res.status(400).json({ error: 'Uno o más campos superan la longitud permitida' });
     return;
   }
 
@@ -27,18 +38,26 @@ router.post('/register', authLimiter, async (req: Request, res: Response) => {
     return;
   }
 
+  if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(correo)) {
+    res.status(400).json({ error: 'Ingresa un correo electrónico válido' });
+    return;
+  }
+
   try {
     const passwordHash = await bcrypt.hash(clave, 10);
-    const userRole = rol && ['ADMIN', 'OPERADOR', 'USUARIO'].includes(rol) ? rol : 'USUARIO';
 
+    // El rol nunca se toma del cliente. La primera cuenta activa con contraseña
+    // puede reclamar ADMIN una sola vez mediante ensureBootstrapAdmin().
     const result = await pool.query<UserRow>(
       `INSERT INTO usuarios (nombre, apellido, correo, departamento, rol, password_hash)
-       VALUES ($1, $2, $3, $4, $5, $6)
+       VALUES ($1, $2, $3, $4, 'USUARIO', $5)
        RETURNING id, nombre, apellido, correo, departamento, estado, rol, creado_en`,
-      [nombre, apellido, correo, departamento, userRole, passwordHash]
+      [nombre, apellido, correo, departamento, passwordHash]
     );
 
     const usuario = result.rows[0];
+    const bootstrapRole = await ensureBootstrapAdmin(usuario.id);
+    if (bootstrapRole) usuario.rol = bootstrapRole;
     const secret = process.env.JWT_SECRET || 'secret';
     const expiresIn = process.env.JWT_EXPIRES_IN || '8h';
 

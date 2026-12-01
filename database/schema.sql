@@ -87,6 +87,15 @@ CREATE TABLE IF NOT EXISTS logs_acceso_2027_m01 PARTITION OF logs_acceso
 
 CREATE TABLE IF NOT EXISTS logs_acceso_default PARTITION OF logs_acceso DEFAULT;
 
+-- Recibos de eventos ESP32 para ACK/reintentos sin duplicar auditoría.
+CREATE TABLE offline_event_receipts (
+  event_id VARCHAR(80) PRIMARY KEY,
+  dispositivo_id VARCHAR(32) NOT NULL REFERENCES dispositivos_cerradura(id) ON DELETE CASCADE,
+  recibido_en TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX idx_offline_event_receipts_device
+  ON offline_event_receipts (dispositivo_id, recibido_en DESC);
+
 -- 6. TABLA: sesiones_audit_admin
 CREATE TABLE sesiones_audit_admin (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),

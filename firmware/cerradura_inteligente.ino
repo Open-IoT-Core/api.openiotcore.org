@@ -725,7 +725,8 @@ void initWebSockets() {
             mostrarPantallaBienvenido("Acceso Web");
             abrirCerradura();
           } else if (eventName && strcmp(eventName, "force_full_sync") == 0) {
-            Serial.println("[WS-SYNC] Servidor requirió sincronización completa. Descargando permisos...");
+            Serial.println("[WS-SYNC] Servidor requirió sincronización completa. Invalidando caché y descargando permisos...");
+            cachePrefs.clear();
             syncOfflineCredentials();
           } else if (eventName && strcmp(eventName, "sync_delta") == 0) {
             const char* deltaAction = doc["action"];
@@ -745,7 +746,8 @@ void initWebSockets() {
             )) {
               // Las reglas incluyen varias franjas y días. No aplicar un delta
               // parcial como si fuera autorización permanente: descargar el estado completo.
-              Serial.println("[WS-SYNC] Cambio de credencial/horario. Actualizando caché completa...");
+              Serial.println("[WS-SYNC] Cambio de credencial/horario. Invalidando caché y descargando reglas completas...");
+              cachePrefs.clear();
               syncOfflineCredentials();
             }
           } else if (eventName && strcmp(eventName, "offline_events_ack") == 0) {

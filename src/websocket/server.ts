@@ -183,16 +183,41 @@ async function procesarLoteEventosOffline(deviceId: string, events: any[]): Prom
   if (!events || events.length === 0) return;
 
   for (const ev of events) {
-    const uidHex = ev.uid_hex || ev.uid || 'UNKNOWN';
+    const uidHex = String(ev.uid_hex || ev.uid || 'UNKNOWN').trim().toUpperCase();
     const evento = ev.evento || (ev.permitido ? 'OFFLINE_PERMITIDO' : 'OFFLINE_DENEGADO');
     const razon = ev.razon || 'Validado en memoria segura NVS';
     const ts = ev.timestamp ? new Date(ev.timestamp) : new Date();
 
+    // Los eventos NVS solo traen el UID. Recuperamos su titular desde la credencial
+    // registrada para que la auditoría no confunda un log offline con una tarjeta desconocida.
+    let usuarioId: string | null = null;
+    let nombre: string | null = null;
+    let apellido: string | null = null;
+
+    try {
+      const credential = await pool.query(
+        `SELECT c.usuario_id, u.nombre, u.apellido
+         FROM credenciales c
+         JOIN usuarios u ON u.id = c.usuario_id
+         WHERE UPPER(c.uid_hex) = UPPER($1)
+         LIMIT 1`,
+        [uidHex]
+      );
+
+      if (credential.rows.length > 0) {
+        usuarioId = credential.rows[0].usuario_id;
+        nombre = credential.rows[0].nombre;
+        apellido = credential.rows[0].apellido;
+      }
+    } catch (lookupErr: any) {
+      console.warn('[OFFLINE-SYNC] No se pudo resolver el titular del UID:', lookupErr.message);
+    }
+
     try {
       await pool.query(
-        `INSERT INTO logs_acceso (dispositivo_id, uid_leido, evento, razon, timestamp)
-         VALUES ($1, $2, $3, $4, $5)`,
-        [deviceId, uidHex, evento, razon, ts]
+        `INSERT INTO logs_acceso (dispositivo_id, uid_leido, usuario_id, evento, razon, timestamp)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [deviceId, uidHex, usuarioId, evento, razon, ts]
       );
     } catch (err: any) {
       console.warn('[OFFLINE-SYNC] Advertencia al guardar evento en logs_acceso:', err.message);
@@ -202,6 +227,9 @@ async function procesarLoteEventosOffline(deviceId: string, events: any[]): Prom
     broadcastToWeb('access_event', {
       device_id: deviceId,
       uid_hex: uidHex,
+      usuario_id: usuarioId,
+      nombre,
+      apellido,
       evento,
       razon,
       timestamp: ts,
